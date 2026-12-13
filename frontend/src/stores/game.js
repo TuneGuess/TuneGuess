@@ -26,6 +26,9 @@ export const useGameStore = defineStore('game', () => {
   const jellyfinLinked = ref(false);
   const lastfmLinked = ref(false);
   const lastfmUsername = ref(localStorage.getItem('lastfm_username') || '');
+  const listenbrainzLinked = ref(false);
+  const listenbrainzUsername = ref(localStorage.getItem('listenbrainz_username') || '');
+  const listenbrainzConnecting = ref(false);
   const jellyfinServerUrl = ref(localStorage.getItem('jellyfin_server_url') || '');
   const jellyfinCode = ref(null);
   const jellyfinSecret = ref(null);
@@ -222,6 +225,58 @@ export const useGameStore = defineStore('game', () => {
       localStorage.setItem('active_room_code', roomCode.value);
     }
     loadLastfmTracks(safeUser);
+  }
+
+  async function loadListenBrainzTracks(username) {
+    roomError.value = '';
+    listenbrainzConnecting.value = true;
+    try {
+      const encodedUser = encodeURIComponent(username);
+      const recentTracks = await fetchTracks(`${API_BASE}/api/tracks/recent?provider=listenbrainz`, encodedUser);
+      const topTracks = await fetchTracks(`${API_BASE}/api/tracks/top?provider=listenbrainz`, encodedUser);
+
+      const allTracks = [...recentTracks, ...topTracks];
+      const seenIds = new Set();
+      const uniqueTracks = [];
+      for (const track of allTracks) {
+        if (track?.id && !seenIds.has(track.id)) {
+          seenIds.add(track.id);
+          uniqueTracks.push(track);
+        }
+      }
+
+      if (uniqueTracks.length === 0) {
+        throw new Error("Aucun morceau trouvé pour cet utilisateur ListenBrainz.");
+      }
+
+      emitTracks(uniqueTracks);
+      listenbrainzLinked.value = true;
+      listenbrainzUsername.value = username;
+      localStorage.setItem('listenbrainz_username', username);
+    } catch (err) {
+      console.error("Erreur ListenBrainz tracks loading:", err);
+      roomError.value = {
+        message: err.message,
+        code: err.code || 'API_ERROR',
+        provider: 'listenbrainz'
+      };
+      listenbrainzLinked.value = false;
+    } finally {
+      listenbrainzConnecting.value = false;
+    }
+  }
+
+  function connectListenBrainz(username) {
+    roomError.value = '';
+    const safeUser = sanitizeInput((username || '').toString().trim(), 64);
+    if (!safeUser) {
+      alert("Veuillez saisir un nom d'utilisateur ListenBrainz.");
+      return;
+    }
+    if (roomCode.value) {
+      localStorage.setItem('active_room_code', roomCode.value);
+    }
+    loadListenBrainzTracks(safeUser);
   }
 
   function bindSocketListeners(router) {
@@ -588,6 +643,7 @@ export const useGameStore = defineStore('game', () => {
     if (youtubeLinked.value) return 'youtube';
     if (jellyfinLinked.value) return 'jellyfin';
     if (lastfmLinked.value) return 'lastfm';
+    if (listenbrainzLinked.value) return 'listenbrainz';
     return null;
   });
 
@@ -639,6 +695,9 @@ export const useGameStore = defineStore('game', () => {
     jellyfinLinked,
     lastfmLinked,
     lastfmUsername,
+    listenbrainzLinked,
+    listenbrainzUsername,
+    listenbrainzConnecting,
     jellyfinServerUrl,
     jellyfinCode,
     jellyfinConnecting,
@@ -648,6 +707,7 @@ export const useGameStore = defineStore('game', () => {
     youtubeLogin,
     linkedProvider,
     connectLastfm,
+    connectListenBrainz,
     clearRoomError,
   };
 });

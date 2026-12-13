@@ -19,6 +19,7 @@ import { SpotifyProvider } from './SpotifyProvider';
 import { JellyfinProvider } from './JellyfinProvider';
 import { YouTubeProvider } from './YouTubeProvider';
 import { LastFmProvider } from './lastFmProvider';
+import { ListenBrainzProvider } from './ListenBrainzProvider';
 
 const app = express();
 // Aucune requête sortante sans délai : un fournisseur qui ne répond plus ne bloque pas le serveur.
@@ -121,6 +122,7 @@ const spotifyProvider = new SpotifyProvider();
 const jellyfinProvider = new JellyfinProvider();
 const youtubeProvider = new YouTubeProvider();
 const lastFmProvider = new LastFmProvider();
+const listenBrainzProvider = new ListenBrainzProvider();
 
 // --- SPOTIFY / YOUTUBE AUTHENTICATION ---
 // `state` aléatoire gardé dans un cookie HttpOnly (anti-CSRF de connexion) ; le jeton
@@ -198,7 +200,7 @@ app.post('/auth/jellyfin/authenticate', async (req: Request, res: Response) => {
 // Le corps de la réponse amont n'est jamais renvoyé : seul un code d'erreur sort.
 function handleProviderError(res: Response, error: any, defaultMessage: string, provider: string) {
   const upstreamStatus = error.response?.status;
-  const status = upstreamStatus === 401 || upstreamStatus === 403 ? upstreamStatus : 502;
+  let status = upstreamStatus === 401 || upstreamStatus === 403 ? upstreamStatus : 502;
 
   let code = 'API_ERROR';
   if (provider === 'spotify') {
@@ -217,6 +219,14 @@ function handleProviderError(res: Response, error: any, defaultMessage: string, 
     } else if (['ENOTFOUND', 'ECONNREFUSED', 'ERR_BAD_RESPONSE', 'ECONNABORTED', 'EADDRBLOCKED'].includes(error.code)) {
       code = 'JELLYFIN_CONNECTION_ERROR';
     }
+  } else if (provider === 'listenbrainz') {
+    if (upstreamStatus === 404) {
+      status = 404;
+      code = 'LISTENBRAINZ_NOT_FOUND';
+    } else if (error.code === 'LISTENBRAINZ_INVALID_USER') {
+      status = 400;
+      code = 'LISTENBRAINZ_NOT_FOUND';
+    }
   }
 
   res.status(status).json({
@@ -225,7 +235,7 @@ function handleProviderError(res: Response, error: any, defaultMessage: string, 
   });
 }
 
-// Jeton du fournisseur (ou pseudo Last.fm) en en-tête : jamais dans l'URL ni les journaux d'accès.
+// Jeton du fournisseur (ou pseudo Last.fm / ListenBrainz) en en-tête : jamais dans l'URL ni les journaux d'accès.
 function bearerToken(req: Request): string {
   return (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
 }
@@ -249,6 +259,8 @@ app.get('/api/tracks/top', async (req: Request, res: Response) => {
       tracks = await youtubeProvider.getUserTopTracks(token);
     } else if (provider === 'lastfm') {
       tracks = await lastFmProvider.getUserTopTracks(token);
+    } else if (provider === 'listenbrainz') {
+      tracks = await listenBrainzProvider.getUserTopTracks(token);
     } else {
       tracks = await spotifyProvider.getUserTopTracks(token);
     }
@@ -278,6 +290,8 @@ app.get('/api/tracks/recent', async (req: Request, res: Response) => {
       tracks = await youtubeProvider.getUserRecentTracks(token);
     } else if (provider === 'lastfm') {
       tracks = await lastFmProvider.getUserRecentTracks(token);
+    } else if (provider === 'listenbrainz') {
+      tracks = await listenBrainzProvider.getUserRecentTracks(token);
     } else {
       tracks = await spotifyProvider.getUserRecentTracks(token);
     }

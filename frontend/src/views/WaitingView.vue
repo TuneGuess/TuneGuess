@@ -13,6 +13,7 @@ const game = useGameStore();
 const activeProviderTab = ref('spotify');
 const jellyfinUrlInput = ref(game.jellyfinServerUrl || '');
 const lastfmUsernameInput = ref(game.lastfmUsername || '');
+const listenbrainzUsernameInput = ref(game.listenbrainzUsername || '');
 
 onMounted(() => {
   if (!game.roomCode && props.code) {
@@ -154,7 +155,7 @@ onMounted(() => {
 
             <div v-if="typeof game.roomError === 'object'" class="mt-2 text-xs text-[#8A8585] space-y-2 leading-relaxed">
               <p v-if="game.roomError.code === 'SPOTIFY_WHITELIST_ERROR'">
-                <strong>Compte non autorisé (mode développement) :</strong> L'application TuneGuess utilise l'API Spotify en mode de développement restreint. L'administrateur doit ajouter votre e-mail de compte Spotify dans son dashboard développeur. Vous pouvez également basculer sur Jellyfin ou Last.fm.
+                <strong>Compte non autorisé (mode développement) :</strong> L'application TuneGuess utilise l'API Spotify en mode de développement restreint. L'administrateur doit ajouter votre e-mail de compte Spotify dans son dashboard développeur. Vous pouvez également basculer sur Jellyfin, Last.fm ou ListenBrainz.
               </p>
               <p v-else-if="game.roomError.code === 'SPOTIFY_UNAUTHORIZED'">
                 <strong>Session expirée :</strong> Votre session de connexion Spotify n'est plus valide. Essayez de vous reconnecter.
@@ -167,6 +168,9 @@ onMounted(() => {
               </p>
               <p v-else-if="game.roomError.code === 'LASTFM_ERROR'">
                 <strong>Utilisateur introuvable :</strong> Impossible de charger les données pour ce pseudonyme Last.fm. Vérifiez l'orthographe.
+              </p>
+              <p v-else-if="game.roomError.code === 'LISTENBRAINZ_NOT_FOUND'">
+                <strong>Utilisateur introuvable :</strong> Impossible de charger les données pour ce nom d'utilisateur ListenBrainz. Vérifiez l'orthographe.
               </p>
               <p v-else-if="game.roomError.code === 'YOUTUBE_UNAUTHORIZED'">
                 <strong>Connexion Google expirée :</strong> Votre session de connexion Google/YouTube a expiré ou a été révoquée. Veuillez vous reconnecter.
@@ -191,10 +195,10 @@ onMounted(() => {
       </div>
 
       <div v-if="!game.linkedProvider" class="flex flex-col items-center gap-4 mb-6 w-full">
-        <div class="flex bg-black/40 p-1 rounded-full border-2 border-[#333] w-full max-w-md relative">
+        <div class="flex flex-wrap justify-center gap-1 bg-black/40 p-1 rounded-2xl sm:rounded-full border-2 border-[#333] w-full max-w-xl relative">
           <button
               type="button"
-              class="flex-1 py-2 rounded-full font-bold text-sm cursor-pointer z-10 transition-all"
+              class="flex-1 min-w-[5.5rem] px-3 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
               :class="activeProviderTab === 'spotify' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
               @click="activeProviderTab = 'spotify'"
           >
@@ -202,7 +206,7 @@ onMounted(() => {
           </button>
           <button
               type="button"
-              class="flex-1 py-2 rounded-full font-bold text-sm cursor-pointer z-10 transition-all"
+              class="flex-1 min-w-[5.5rem] px-3 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
               :class="activeProviderTab === 'youtube' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
               @click="activeProviderTab = 'youtube'"
           >
@@ -210,7 +214,7 @@ onMounted(() => {
           </button>
           <button
               type="button"
-              class="flex-1 py-2 rounded-full font-bold text-sm cursor-pointer z-10 transition-all"
+              class="flex-1 min-w-[5.5rem] px-3 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
               :class="activeProviderTab === 'jellyfin' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
               @click="activeProviderTab = 'jellyfin'"
           >
@@ -218,11 +222,19 @@ onMounted(() => {
           </button>
           <button
               type="button"
-              class="flex-1 py-2 rounded-full font-bold text-sm cursor-pointer z-10 transition-all"
+              class="flex-1 min-w-[5.5rem] px-3 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
               :class="activeProviderTab === 'lastfm' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
               @click="activeProviderTab = 'lastfm'"
           >
             Last.fm
+          </button>
+          <button
+              type="button"
+              class="flex-1 min-w-[5.5rem] px-3 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
+              :class="activeProviderTab === 'listenbrainz' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
+              @click="activeProviderTab = 'listenbrainz'"
+          >
+            ListenBrainz
           </button>
         </div>
       </div>
@@ -319,6 +331,28 @@ onMounted(() => {
             </button>
           </div>
         </template>
+
+        <template v-else-if="activeProviderTab === 'listenbrainz'">
+          <div class="flex gap-2 w-full max-w-md" v-motion :initial="{ opacity: 0, y: 10 }" :enter="{ opacity: 1, y: 0 }">
+            <input
+                v-model="listenbrainzUsernameInput"
+                type="text"
+                maxlength="64"
+                placeholder="Nom d'utilisateur ListenBrainz"
+                :disabled="game.listenbrainzConnecting"
+                class="w-full bg-transparent border-2 border-[#333] focus:border-[var(--color-blue-main)] p-3 rounded-xl text-sm text-[var(--color-beige)] outline-none transition-colors font-semibold disabled:opacity-50"
+                @keyup.enter="game.connectListenBrainz(listenbrainzUsernameInput)"
+            />
+            <button
+                type="button"
+                :disabled="game.listenbrainzConnecting"
+                class="px-5 py-3 rounded-full btn-primary cursor-pointer font-bold text-sm shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                @click="game.connectListenBrainz(listenbrainzUsernameInput)"
+            >
+              {{ game.listenbrainzConnecting ? 'Chargement...' : 'Associer' }}
+            </button>
+          </div>
+        </template>
       </div>
 
       <div v-else class="mb-6">
@@ -336,8 +370,11 @@ onMounted(() => {
             <template v-else-if="game.linkedProvider === 'lastfm'">
               Last.fm connecté ({{ game.lastfmUsername }})
             </template>
+            <template v-else-if="game.linkedProvider === 'listenbrainz'">
+              ListenBrainz connecté ({{ game.listenbrainzUsername }})
+            </template>
             <template v-else>
-              {{ game.linkedProvider === 'spotify' ? 'Spotify' : game.linkedProvider === 'youtube' ? 'YouTube' : game.linkedProvider === 'jellyfin' ? 'Jellyfin' : 'Last.fm' }} connecté
+              {{ game.linkedProvider === 'spotify' ? 'Spotify' : game.linkedProvider === 'youtube' ? 'YouTube' : game.linkedProvider === 'jellyfin' ? 'Jellyfin' : game.linkedProvider === 'listenbrainz' ? 'ListenBrainz' : 'Last.fm' }} connecté
             </template>
           </span>
         </p>

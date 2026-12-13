@@ -1,13 +1,13 @@
 # 🎵 TuneGuess
 
-`TuneGuess` est un jeu musical auto-hébergé où les joueurs devinent des titres à partir de leurs sources musicales (Spotify, YouTube, Jellyfin, Last.fm).
+`TuneGuess` est un jeu musical auto-hébergé où les joueurs devinent des titres à partir de leurs sources musicales (Spotify, YouTube, Jellyfin, Last.fm, ListenBrainz).
 
 Ce dépôt contient un backend TypeScript (API + WebSocket) et un frontend Vue 3 (Vite). Le projet peut être lancé en local pour le développement ou déployé facilement avec Docker Compose.
 
 **Résumé rapide**
 - Backend: Node.js + TypeScript
 - Frontend: Vue 3 + Vite
-- Auth providers: Spotify, YouTube, Jellyfin, Last.fm
+- Auth providers: Spotify, YouTube, Jellyfin, Last.fm, ListenBrainz
 - Déploiement: Docker & Docker Compose
 
 ---
@@ -52,6 +52,8 @@ GOOGLE_REDIRECT_URI=http://localhost:5000/auth/youtube/callback
 
 # Last.fm (optionnel)
 LASTFM_API_KEY=your_lastfm_api_key
+
+# ListenBrainz : utilise l'API publique par nom d'utilisateur (aucune clé requise)
 
 # Admin : sans mot de passe, l'API /admin répond 503 (désactivée)
 ADMIN_PASSWORD=un_long_mot_de_passe_aleatoire

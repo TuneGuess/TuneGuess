@@ -14,7 +14,7 @@ export type StoredTrack = Pick<GenericTrack, 'id' | 'provider' | 'name' | 'artis
 export interface JellyfinSource { serverUrl: string; token: string }
 
 export const MAX_STORED_TRACKS = 200;
-const PROVIDERS: GenericTrack['provider'][] = ['lastfm', 'spotify', 'deezer', 'apple-music', 'jellyfin', 'youtube'];
+const PROVIDERS: GenericTrack['provider'][] = ['lastfm', 'listenbrainz', 'spotify', 'deezer', 'apple-music', 'jellyfin', 'youtube'];
 const MAX_TEXT = 300;
 
 /** Valide le contenu de `store_tracks` ; null si quoi que ce soit ne respecte pas le schéma. */
