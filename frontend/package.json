@@ -11,24 +11,24 @@
   },
   "dependencies": {
     "@vueuse/motion": "^3.0.3",
-    "pinia": "^3.0.2",
-    "socket.io-client": "^4.8.3",
-    "vue": "^3.5.13",
-    "vue-router": "^4.5.1"
+    "pinia": "^4.1.0",
+    "socket.io-client": "^4.8.4",
+    "vue": "^3.5.46",
+    "vue-router": "^5.6.0"
   },
   "overrides": {
     "ws": "^8.22.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@tailwindcss/postcss": "^4.1.18",
-    "@vitejs/plugin-vue": "^6.0.0",
-    "autoprefixer": "^10.4.24",
-    "eslint": "^10.15.0",
-    "eslint-plugin-vue": "^10.12.1",
-    "globals": "^17.14.0",
-    "postcss": "^8.5.6",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@vitejs/plugin-vue": "^6.1.0",
+    "autoprefixer": "^10.7.1",
+    "eslint": "^10.16.0",
+    "eslint-plugin-vue": "^10.13.0",
+    "globals": "^17.15.0",
+    "postcss": "^8.5.34",
     "tailwindcss": "^4.1.18",
-    "vite": "^7.2.4"
+    "vite": "^8.4.0"
   }
 }
