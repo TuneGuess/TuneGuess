@@ -10,7 +10,7 @@ const props = defineProps({
 const router = useRouter();
 const game = useGameStore();
 
-const activeProviderTab = ref('spotify');
+const activeProviderTab = ref('youtube');
 const jellyfinUrlInput = ref(game.jellyfinServerUrl || '');
 const lastfmUsernameInput = ref(game.lastfmUsername || '');
 const listenbrainzUsernameInput = ref(game.listenbrainzUsername || '');
@@ -155,7 +155,7 @@ onMounted(() => {
 
             <div v-if="typeof game.roomError === 'object'" class="mt-2 text-xs text-[#8A8585] space-y-2 leading-relaxed">
               <p v-if="game.roomError.code === 'SPOTIFY_WHITELIST_ERROR'">
-                <strong>Compte non autorisé (mode développement) :</strong> L'application TuneGuess utilise l'API Spotify en mode de développement restreint. L'administrateur doit ajouter votre e-mail de compte Spotify dans son dashboard développeur. Vous pouvez également basculer sur Jellyfin, Last.fm ou ListenBrainz.
+                <strong>Compte non autorisé (mode développement) :</strong> L'application TuneGuess utilise l'API Spotify en mode de développement restreint. L'administrateur doit ajouter votre e-mail de compte Spotify dans son dashboard développeur. Vous pouvez également basculer sur Jellyfin ou ListenBrainz.
               </p>
               <p v-else-if="game.roomError.code === 'SPOTIFY_UNAUTHORIZED'">
                 <strong>Session expirée :</strong> Votre session de connexion Spotify n'est plus valide. Essayez de vous reconnecter.
@@ -198,15 +198,7 @@ onMounted(() => {
         <div class="flex flex-wrap justify-center gap-1 bg-black/40 p-1 rounded-2xl sm:rounded-full border-2 border-[#333] w-full max-w-xl relative">
           <button
               type="button"
-              class="flex-1 min-w-[5.5rem] px-3 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
-              :class="activeProviderTab === 'spotify' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
-              @click="activeProviderTab = 'spotify'"
-          >
-            Spotify
-          </button>
-          <button
-              type="button"
-              class="flex-1 min-w-[5.5rem] px-3 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
+              class="flex-auto inline-flex items-center justify-center text-center px-3 sm:px-4 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
               :class="activeProviderTab === 'youtube' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
               @click="activeProviderTab = 'youtube'"
           >
@@ -214,7 +206,15 @@ onMounted(() => {
           </button>
           <button
               type="button"
-              class="flex-1 min-w-[5.5rem] px-3 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
+              class="flex-auto inline-flex items-center justify-center text-center px-3 sm:px-4 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
+              :class="activeProviderTab === 'listenbrainz' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
+              @click="activeProviderTab = 'listenbrainz'"
+          >
+            ListenBrainz
+          </button>
+          <button
+              type="button"
+              class="flex-auto inline-flex items-center justify-center text-center px-3 sm:px-4 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
               :class="activeProviderTab === 'jellyfin' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
               @click="activeProviderTab = 'jellyfin'"
           >
@@ -222,19 +222,19 @@ onMounted(() => {
           </button>
           <button
               type="button"
-              class="flex-1 min-w-[5.5rem] px-3 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
+              class="flex-auto inline-flex items-center justify-center text-center px-3 sm:px-4 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
+              :class="activeProviderTab === 'spotify' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
+              @click="activeProviderTab = 'spotify'"
+          >
+            Spotify
+          </button>
+          <button
+              type="button"
+              class="flex-auto inline-flex items-center justify-center text-center px-3 sm:px-4 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
               :class="activeProviderTab === 'lastfm' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
               @click="activeProviderTab = 'lastfm'"
           >
             Last.fm
-          </button>
-          <button
-              type="button"
-              class="flex-1 min-w-[5.5rem] px-3 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer z-10 transition-all"
-              :class="activeProviderTab === 'listenbrainz' ? 'bg-[var(--color-blue-main)] text-white' : 'text-[#8A8585] hover:text-[var(--color-beige)]'"
-              @click="activeProviderTab = 'listenbrainz'"
-          >
-            ListenBrainz
           </button>
         </div>
       </div>
@@ -249,6 +249,17 @@ onMounted(() => {
           >
             Connecter Spotify
           </button>
+          <p class="text-xs text-[#8A8585] max-w-md leading-relaxed">
+            Le provider Spotify est actuellement désactivé. Veuillez passer par
+            <button
+                type="button"
+                class="text-[var(--color-blue-main)] hover:underline font-bold cursor-pointer"
+                @click="activeProviderTab = 'listenbrainz'"
+            >
+              ListenBrainz
+            </button>
+            pour associer vos écoutes.
+          </p>
         </template>
 
         <template v-else-if="activeProviderTab === 'youtube'">
@@ -318,18 +329,31 @@ onMounted(() => {
             <input
                 v-model="lastfmUsernameInput"
                 type="text"
+                disabled
                 placeholder="Nom d'utilisateur Last.fm"
-                class="w-full bg-transparent border-2 border-[#333] focus:border-[var(--color-blue-main)] p-3 rounded-xl text-sm text-[var(--color-beige)] outline-none transition-colors font-semibold"
+                class="w-full bg-transparent border-2 border-[#333] focus:border-[var(--color-blue-main)] p-3 rounded-xl text-sm text-[var(--color-beige)] outline-none transition-colors font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                 @keyup.enter="game.connectLastfm(lastfmUsernameInput)"
             />
             <button
                 type="button"
-                class="px-5 py-3 rounded-full btn-primary cursor-pointer font-bold text-sm shrink-0"
+                disabled
+                class="px-5 py-3 rounded-full btn-primary cursor-pointer font-bold text-sm shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                 @click="game.connectLastfm(lastfmUsernameInput)"
             >
               Associer
             </button>
           </div>
+          <p class="text-xs text-[#8A8585] max-w-md leading-relaxed">
+            Le provider Last.fm est actuellement désactivé. Veuillez passer par
+            <button
+                type="button"
+                class="text-[var(--color-blue-main)] hover:underline font-bold cursor-pointer"
+                @click="activeProviderTab = 'listenbrainz'"
+            >
+              ListenBrainz
+            </button>
+            pour associer vos écoutes.
+          </p>
         </template>
 
         <template v-else-if="activeProviderTab === 'listenbrainz'">
