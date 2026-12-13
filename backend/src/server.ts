@@ -354,17 +354,50 @@ const io = new Server(server, {
 
 const roomManager = new RoomManager();
 
-// Sans ADMIN_PASSWORD, l'admin est désactivé (le jeu, lui, continue de tourner).
-export function adminAuth(req: Request, res: Response, next: NextFunction) {
+const ADMIN_SESSION_COOKIE = 'tuneguess_admin_session';
+const ADMIN_SESSION_TTL_MS = 4 * 60 * 60 * 1000;
+const MAX_ADMIN_SESSIONS = 50;
+const adminSessions = new Map<string, number>();
+
+function readCookie(req: Request, name: string): string | undefined {
+  return req.headers.cookie?.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`))?.[1];
+}
+
+function requireAdminNetwork(req: Request, res: Response): string | null {
   const password = process.env.ADMIN_PASSWORD;
   if (!password) {
     res.status(503).json({ error: 'Admin désactivé : ADMIN_PASSWORD non défini' });
-    return;
+    return null;
   }
 
   // IP du client (socket, ou X-Forwarded-For des seuls relais TRUST_PROXY ; jamais l'en-tête Host).
   if (!isPrivateAddress(req.ip || '')) {
     res.status(403).json({ error: 'Forbidden: Admin access is only allowed from local or Tailscale connections' });
+    return null;
+  }
+
+  return password;
+}
+
+function hasValidAdminSession(req: Request): boolean {
+  const sessionId = readCookie(req, ADMIN_SESSION_COOKIE);
+  if (!sessionId) return false;
+  const expiresAt = adminSessions.get(sessionId);
+  if (!expiresAt) return false;
+  if (expiresAt <= Date.now()) {
+    adminSessions.delete(sessionId);
+    return false;
+  }
+  return true;
+}
+
+// Sans ADMIN_PASSWORD, l'admin est désactivé (le jeu, lui, continue de tourner).
+export function adminAuth(req: Request, res: Response, next: NextFunction) {
+  const password = requireAdminNetwork(req, res);
+  if (!password) return;
+
+  if (hasValidAdminSession(req)) {
+    next();
     return;
   }
 
@@ -394,7 +427,49 @@ function getRoomSummary(room: Room) {
   };
 }
 
-app.use('/admin', httpRateLimit(30, 60_000), adminAuth);
+app.use('/admin', httpRateLimit(30, 60_000));
+
+app.post('/admin/login', (req: Request, res: Response) => {
+  const password = requireAdminNetwork(req, res);
+  if (!password) return;
+
+  const candidate = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!candidate || !safeEqual(candidate, password)) {
+    res.status(401).json({ error: 'Mot de passe invalide' });
+    return;
+  }
+
+  const now = Date.now();
+  for (const [id, expiresAt] of adminSessions) {
+    if (expiresAt <= now) adminSessions.delete(id);
+  }
+  if (adminSessions.size >= MAX_ADMIN_SESSIONS) {
+    const oldest = adminSessions.keys().next().value;
+    if (oldest) adminSessions.delete(oldest);
+  }
+
+  const sessionId = randomBytes(32).toString('hex');
+  adminSessions.set(sessionId, now + ADMIN_SESSION_TTL_MS);
+  res.cookie(ADMIN_SESSION_COOKIE, sessionId, {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: req.secure,
+    maxAge: ADMIN_SESSION_TTL_MS,
+    path: '/admin',
+  });
+  res.json({ ok: true });
+});
+
+app.post('/admin/logout', (req: Request, res: Response) => {
+  if (!requireAdminNetwork(req, res)) return;
+
+  const sessionId = readCookie(req, ADMIN_SESSION_COOKIE);
+  if (sessionId) adminSessions.delete(sessionId);
+  res.clearCookie(ADMIN_SESSION_COOKIE, { path: '/admin' });
+  res.json({ ok: true });
+});
+
+app.use('/admin', adminAuth);
 
 app.get('/admin/rooms', (req: Request, res: Response) => {
   const rooms = roomManager.getAllRooms().map(getRoomSummary);

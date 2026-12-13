@@ -2,35 +2,16 @@ import { API_BASE } from '@/config';
 
 // Même origine que le reste de l'app : nginx (ou Vite en dev) relaie /admin/ vers le backend.
 const BASE_URL = API_BASE;
-const STORAGE_KEY = 'tuneguess_admin_password';
-
-function getStoredPassword() {
-  return sessionStorage.getItem(STORAGE_KEY) || '';
-}
-
-function setStoredPassword(password) {
-  sessionStorage.setItem(STORAGE_KEY, password);
-}
-
-function clearStoredPassword() {
-  sessionStorage.removeItem(STORAGE_KEY);
-}
-
-function getAuthHeaders() {
-  const password = getStoredPassword();
-  if (!password) return {};
-  return { Authorization: `Bearer ${password}` };
-}
 
 async function request(path, options = {}) {
   const url = `${BASE_URL}${path}`;
   const headers = {
     'Content-Type': 'application/json',
     ...options.headers,
-    ...getAuthHeaders(),
   };
 
   const response = await fetch(url, {
+    credentials: 'same-origin',
     ...options,
     headers,
   });
@@ -51,16 +32,15 @@ async function request(path, options = {}) {
   return response.json();
 }
 
-export function isAdminAuthenticated() {
-  return Boolean(getStoredPassword());
+export async function loginAdmin(password) {
+  return request('/admin/login', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  });
 }
 
-export function setAdminPassword(password) {
-  setStoredPassword(password);
-}
-
-export function logoutAdmin() {
-  clearStoredPassword();
+export async function logoutAdmin() {
+  return request('/admin/logout', { method: 'POST' });
 }
 
 export async function fetchAdminRooms() {

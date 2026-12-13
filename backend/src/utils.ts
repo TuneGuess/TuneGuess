@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { createHash, timingSafeEqual } from 'crypto';
+import { timingSafeEqual } from 'crypto';
 
 export const MAX_NAME_LENGTH = 20;
 export const MAX_ROOM_PLAYERS = 10;
@@ -11,10 +11,16 @@ export function sanitizeInput(text: unknown, maxLen = MAX_NAME_LENGTH): string {
   return text.trim().slice(0, maxLen);
 }
 
-/** Comparaison en temps constant (les empreintes ont toujours la même longueur). */
+/** Comparaison en temps constant sans fuite de longueur (buffers alignés sur la plus grande taille). */
 export function safeEqual(a: string, b: string): boolean {
-  const digest = (v: string) => createHash('sha256').update(v).digest();
-  return timingSafeEqual(digest(a), digest(b));
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  const len = Math.max(bufA.length, bufB.length, 1);
+  const paddedA = Buffer.alloc(len);
+  const paddedB = Buffer.alloc(len);
+  bufA.copy(paddedA);
+  bufB.copy(paddedB);
+  return timingSafeEqual(paddedA, paddedB) && bufA.length === bufB.length;
 }
 
 export function generateRoomCode(): string {

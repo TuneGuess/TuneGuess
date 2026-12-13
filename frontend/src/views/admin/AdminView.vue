@@ -163,10 +163,10 @@
 
 <script setup>
 import { ref, onMounted } from 'vue';
-import { fetchAdminRooms, fetchAdminRoom, renameAdminPlayer, kickAdminPlayer, deleteAdminRoom, isAdminAuthenticated, setAdminPassword, logoutAdmin } from '@/services/admin';
+import { fetchAdminRooms, fetchAdminRoom, renameAdminPlayer, kickAdminPlayer, deleteAdminRoom, loginAdmin, logoutAdmin } from '@/services/admin';
 
 const password = ref('');
-const authenticated = ref(isAdminAuthenticated());
+const authenticated = ref(false);
 const rooms = ref([]);
 const selectedRoom = ref(null);
 const stats = ref({ roomCount: 0, playerCount: 0, playingCount: 0 });
@@ -197,19 +197,27 @@ const login = async () => {
 
   loading.value = true;
   try {
-    setAdminPassword(password.value);
+    await loginAdmin(password.value);
+    password.value = '';
     const roomList = await fetchAdminRooms();
     authenticated.value = true;
     rooms.value = roomList;
     summarizeStats(roomList);
     selectedRoom.value = null;
   } catch (err) {
-    logoutAdmin();
     setError(err.data?.error || 'Mot de passe invalide.');
     authenticated.value = false;
   } finally {
     loading.value = false;
   }
+};
+
+const handleSessionError = (err, fallbackMessage) => {
+  if (err.status === 401) {
+    authenticated.value = false;
+    selectedRoom.value = null;
+  }
+  setError(err.data?.error || fallbackMessage);
 };
 
 const loadRooms = async () => {
@@ -223,7 +231,7 @@ const loadRooms = async () => {
       selectedRoom.value = updated;
     }
   } catch (err) {
-    setError(err.data?.error || 'Impossible de charger les rooms.');
+    handleSessionError(err, 'Impossible de charger les rooms.');
   } finally {
     loading.value = false;
   }
@@ -234,7 +242,7 @@ const selectRoom = async (roomId) => {
   try {
     selectedRoom.value = await fetchAdminRoom(roomId);
   } catch (err) {
-    setError(err.data?.error || 'Impossible de charger la room.');
+    handleSessionError(err, 'Impossible de charger la room.');
   } finally {
     loading.value = false;
   }
@@ -253,7 +261,7 @@ const promptRenamePlayer = async (playerId) => {
       selectedRoom.value = await fetchAdminRoom(selectedRoom.value.id);
     }
   } catch (err) {
-    setError(err.data?.error || 'Impossible de renommer le joueur.');
+    handleSessionError(err, 'Impossible de renommer le joueur.');
   } finally {
     loading.value = false;
   }
@@ -267,7 +275,7 @@ const kickPlayer = async (playerId) => {
     await loadRooms();
     selectedRoom.value = selectedRoom.value ? await fetchAdminRoom(selectedRoom.value.id) : null;
   } catch (err) {
-    setError(err.data?.error || 'Impossible d\'expulser le joueur.');
+    handleSessionError(err, 'Impossible d\'expulser le joueur.');
   } finally {
     loading.value = false;
   }
@@ -281,23 +289,32 @@ const deleteRoom = async (roomId) => {
     selectedRoom.value = null;
     await loadRooms();
   } catch (err) {
-    setError(err.data?.error || 'Impossible de supprimer la room.');
+    handleSessionError(err, 'Impossible de supprimer la room.');
   } finally {
     loading.value = false;
   }
 };
 
-const logout = () => {
-  logoutAdmin();
+const logout = async () => {
+  try {
+    await logoutAdmin();
+  } catch (err) {
+    // Session déjà expirée ou inaccessible
+  }
   authenticated.value = false;
   password.value = '';
   rooms.value = [];
   selectedRoom.value = null;
 };
 
-onMounted(() => {
-  if (authenticated.value) {
-    loadRooms();
+onMounted(async () => {
+  try {
+    const roomList = await fetchAdminRooms();
+    authenticated.value = true;
+    rooms.value = roomList;
+    summarizeStats(roomList);
+  } catch (err) {
+    authenticated.value = false;
   }
 });
 </script>

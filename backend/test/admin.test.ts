@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { AddressInfo } from 'net';
 import { randomUUID } from 'crypto';
 import { adminAuth, app, io, server } from '../src/server';
+import { safeEqual } from '../src/utils';
 
 // Mot de passe tiré au hasard à chaque exécution.
 const PASSWORD = randomUUID();
@@ -58,4 +59,45 @@ test('admin : X-Forwarded-For ignoré sans TRUST_PROXY, pris en compte avec', as
   } finally {
     app.set('trust proxy', false);
   }
+});
+
+test('safeEqual : temps constant, sensible à la longueur et aux octets nuls', () => {
+  assert.equal(safeEqual('secret', 'secret'), true);
+  assert.equal(safeEqual('', ''), true);
+  assert.equal(safeEqual('secret', 'secreX'), false);
+  assert.equal(safeEqual('secret', 'secret2'), false);
+  assert.equal(safeEqual('abc\0', 'abc'), false);
+  assert.equal(safeEqual('', 'a'), false);
+});
+
+test('admin : session par cookie HttpOnly (login / accès / logout)', async () => {
+  const postLogin = (body: unknown) =>
+    fetch(`${base}/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  delete process.env.ADMIN_PASSWORD;
+  assert.equal((await postLogin({ password: PASSWORD })).status, 503);
+
+  process.env.ADMIN_PASSWORD = PASSWORD;
+  assert.equal((await postLogin({})).status, 401);
+  assert.equal((await postLogin({ password: 'wrong' })).status, 401);
+
+  const loginRes = await postLogin({ password: PASSWORD });
+  assert.equal(loginRes.status, 200);
+  const setCookie = loginRes.headers.get('set-cookie') || '';
+  assert.match(setCookie, /tuneguess_admin_session=[a-f0-9]{64}/);
+  assert.match(setCookie, /HttpOnly/i);
+  assert.match(setCookie, /SameSite=Strict/i);
+  assert.match(setCookie, /Path=\/admin/);
+
+  const cookie = setCookie.split(';')[0];
+  assert.equal((await fetch(`${base}/admin/rooms`, { headers: { Cookie: cookie } })).status, 200);
+  assert.equal((await fetch(`${base}/admin/rooms`, { headers: { Cookie: 'tuneguess_admin_session=invalid' } })).status, 401);
+
+  const logoutRes = await fetch(`${base}/admin/logout`, { method: 'POST', headers: { Cookie: cookie } });
+  assert.equal(logoutRes.status, 200);
+  assert.equal((await fetch(`${base}/admin/rooms`, { headers: { Cookie: cookie } })).status, 401);
 });

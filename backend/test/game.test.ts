@@ -8,12 +8,12 @@ import { Client, closeAll } from './socketClient';
 
 const PREVIEW = 'https://cdnt-preview.dzcdn.net/test.mp3';
 const PREVIEW_BY_ID = 'https://cdnt-preview.dzcdn.net/par-id.mp3';
-const requested: string[] = [];
+const requested = new Set<string>();
 
 // Deezer simulé (lent, pour que deux next_round se chevauchent) : aucun appel réseau réel.
 axios.defaults.adapter = async (config) => {
   await new Promise((r) => setTimeout(r, 50));
-  requested.push(String(config.url));
+  requested.add(String(config.url));
   if (String(config.url).startsWith('https://api.deezer.com/track/')) {
     return { data: { preview: PREVIEW_BY_ID, album: {} }, status: 200, statusText: 'OK', headers: {}, config };
   }
@@ -75,7 +75,7 @@ test('id Deezer (Last.fm) : extrait par api.deezer.com/track/{id}, pochette du c
   const question = await host.next('new_question');
   assert.equal(question.track.preview_url, PREVIEW_BY_ID);
   assert.equal(question.track.image, cover, 'Deezer sans pochette : celle du client (hôte autorisé)');
-  assert.ok(requested.includes('https://api.deezer.com/track/42'));
+  assert.ok(requested.has('https://api.deezer.com/track/42'));
 });
 
 test('points calculés par le serveur, réponse tardive refusée', () => {
