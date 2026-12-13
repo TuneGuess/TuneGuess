@@ -201,8 +201,8 @@ function correctPlayerName() {
                 <span>{{ Math.floor(duration || 30).toString().padStart(2, '0') }}s</span>
               </div>
 
-              <div class="flex items-center gap-3 native-slider-wrapper">
-                <button type="button" class="text-sm cursor-pointer hover:scale-105 transition-transform select-none" @click="toggleMute">
+              <div class="w-full min-w-0 flex items-center gap-3 native-slider-wrapper">
+                <button type="button" class="shrink-0 text-sm cursor-pointer hover:scale-105 transition-transform select-none" @click="toggleMute">
                   {{ volume === 0 ? '🔇' : '🔊' }}
                 </button>
                 <input
@@ -211,7 +211,7 @@ function correctPlayerName() {
                     min="0"
                     max="1"
                     step="0.01"
-                    class="flex-1 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-[var(--color-blue-main)]"
+                    class="flex-1 min-w-0 w-full h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-[var(--color-blue-main)]"
                 />
               </div>
             </div>
