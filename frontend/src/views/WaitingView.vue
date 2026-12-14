@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { nextTick, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useGameStore } from '@/stores/game';
 
@@ -14,6 +14,29 @@ const activeProviderTab = ref('youtube');
 const jellyfinUrlInput = ref(game.jellyfinServerUrl || '');
 const lastfmUsernameInput = ref(game.lastfmUsername || '');
 const listenbrainzUsernameInput = ref(game.listenbrainzUsername || '');
+const jellyfinInputRef = ref(null);
+const lastfmInputRef = ref(null);
+const listenbrainzInputRef = ref(null);
+const roundDurationInputRef = ref(null);
+
+watch(activeProviderTab, async (tab) => {
+  await nextTick();
+  const map = {
+    jellyfin: jellyfinInputRef.value,
+    lastfm: lastfmInputRef.value,
+    listenbrainz: listenbrainzInputRef.value,
+  };
+  const el = map[tab];
+  if (el && !el.disabled) {
+    el.focus();
+    el.select();
+  }
+});
+
+function onMaxRoundsEnter() {
+  roundDurationInputRef.value?.focus();
+  roundDurationInputRef.value?.select();
+}
 
 onMounted(() => {
   if (!game.roomCode && props.code) {
@@ -55,7 +78,9 @@ onMounted(() => {
         <input
             readonly
             :value="game.inviteLink"
-            class="w-full bg-transparent border-2 border-[#333] p-3 rounded-xl text-sm font-mono text-[var(--color-beige)] outline-none select-all"
+            class="w-full bg-transparent border-2 border-[#333] p-3 rounded-xl text-sm font-mono text-[var(--color-beige)] outline-none select-all cursor-pointer"
+            @click="game.copyInviteLink()"
+            @keyup.enter="game.copyInviteLink()"
         />
         <button
             type="button"
@@ -90,11 +115,13 @@ onMounted(() => {
               :value="game.settings.maxRounds"
               class="bg-transparent border-2 border-[#333] focus:border-[var(--color-blue-main)] p-3 rounded-xl outline-none text-base font-bold text-[var(--color-beige)] text-center transition-colors disabled:opacity-40"
               @change="game.updateSettings({ maxRounds: Number($event.target.value) })"
+              @keyup.enter="onMaxRoundsEnter"
           />
         </label>
         <label class="flex flex-col gap-2 text-xs uppercase tracking-wider text-[#8A8585] font-bold">
           Durée manche (s)
           <input
+              ref="roundDurationInputRef"
               type="number"
               min="10"
               max="120"
@@ -102,6 +129,7 @@ onMounted(() => {
               :value="game.settings.roundDuration"
               class="bg-transparent border-2 border-[#333] focus:border-[var(--color-blue-main)] p-3 rounded-xl outline-none text-base font-bold text-[var(--color-beige)] text-center transition-colors disabled:opacity-40"
               @change="game.updateSettings({ roundDuration: Number($event.target.value) })"
+              @keyup.enter="$event.target.blur()"
           />
         </label>
       </div>
@@ -275,10 +303,12 @@ onMounted(() => {
         <template v-else-if="activeProviderTab === 'jellyfin'">
           <div v-if="!game.jellyfinCode && !game.jellyfinConnecting" class="flex gap-2 w-full max-w-md">
             <input
+                ref="jellyfinInputRef"
                 v-model="jellyfinUrlInput"
                 type="text"
                 placeholder="URL du serveur (ex: https://jf.server.com)"
                 class="w-full bg-transparent border-2 border-[#333] focus:border-[var(--color-blue-main)] p-3 rounded-xl text-sm text-[var(--color-beige)] outline-none transition-colors"
+                @keyup.enter="game.initiateJellyfin(jellyfinUrlInput)"
             />
             <button
                 type="button"
@@ -327,6 +357,7 @@ onMounted(() => {
         <template v-else-if="activeProviderTab === 'lastfm'">
           <div class="flex gap-2 w-full max-w-md" v-motion :initial="{ opacity: 0, y: 10 }" :enter="{ opacity: 1, y: 0 }">
             <input
+                ref="lastfmInputRef"
                 v-model="lastfmUsernameInput"
                 type="text"
                 disabled
@@ -359,6 +390,7 @@ onMounted(() => {
         <template v-else-if="activeProviderTab === 'listenbrainz'">
           <div class="flex gap-2 w-full max-w-md" v-motion :initial="{ opacity: 0, y: 10 }" :enter="{ opacity: 1, y: 0 }">
             <input
+                ref="listenbrainzInputRef"
                 v-model="listenbrainzUsernameInput"
                 type="text"
                 maxlength="64"

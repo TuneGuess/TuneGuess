@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onMounted } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useGameStore } from '@/stores/game';
 
@@ -28,10 +28,65 @@ const safeUrl = (u) => {
   }
 };
 
+function handleKeydown(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+
+  const target = e.target;
+  if (
+    target &&
+    (target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable ||
+      (target.tagName === 'INPUT' && target.type !== 'range'))
+  ) {
+    return;
+  }
+
+  if (e.key === 'Enter') {
+    if (game.isHost && game.canHostProceed) {
+      e.preventDefault();
+      game.nextRound();
+    }
+    return;
+  }
+
+  const hasAudio = !!safeUrl(game.currentTrack?.preview_url);
+
+  if (e.code === 'Space' || e.key === ' ') {
+    if (hasAudio) {
+      e.preventDefault();
+      togglePlay();
+    }
+    return;
+  }
+
+  if (e.key === 'm' || e.key === 'M') {
+    if (hasAudio) {
+      e.preventDefault();
+      toggleMute();
+    }
+    return;
+  }
+
+  if (/^[1-9]$/.test(e.key) && !game.answerResult) {
+    const idx = Number(e.key) - 1;
+    if (idx < game.gamePlayers.length) {
+      e.preventDefault();
+      game.submitGuess(game.gamePlayers[idx].id);
+    }
+  }
+}
+
 onMounted(() => {
   if (!game.currentTrack) {
     router.replace({ name: 'lobby' });
+    return;
   }
+  window.addEventListener('keydown', handleKeydown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown);
 });
 
 watch(volume, (v) => {
@@ -119,12 +174,18 @@ function correctPlayerName() {
               :initial="{ opacity: 0, scale: 0.85 }"
               :visible="{ opacity: 1, scale: 1, transition: { delay: 100 + i * 70, type: 'spring' } }"
               type="button"
-              class="p-4 border-2 rounded-xl font-bold text-center h-20 flex items-center justify-center transition-all cursor-pointer text-[var(--color-beige)] select-none"
+              class="relative p-4 border-2 rounded-xl font-bold text-center h-20 flex items-center justify-center transition-all cursor-pointer text-[var(--color-beige)] select-none"
               :class="game.answerResult?.correctPlayerId === player.id
               ? 'border-green-500 bg-green-500/10 text-green-400'
               : 'border-[#333] hover:border-[var(--color-blue-main)] bg-black/20'"
               @click="game.submitGuess(player.id)"
           >
+            <span
+                v-if="i < 9"
+                class="hidden lg:block absolute top-1.5 left-2.5 text-[10px] font-mono text-[#555]"
+            >
+              {{ i + 1 }}
+            </span>
             <span class="truncate">{{ player.name }}</span>
           </button>
         </div>

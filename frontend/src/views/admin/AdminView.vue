@@ -20,6 +20,7 @@
           <label class="grid gap-2 text-sm text-slate-300">
             Mot de passe admin
             <input
+              ref="passwordInputRef"
               v-model="password"
               type="password"
               class="rounded-2xl border border-slate-700 bg-slate-950 px-4 py-3 text-slate-100 outline-none transition focus:border-cyan-500"
@@ -80,11 +81,12 @@
           </div>
 
           <div v-else class="mt-6 space-y-4">
-            <div
+            <button
               v-for="room in rooms"
               :key="room.id"
+              type="button"
               @click="selectRoom(room.id)"
-              class="cursor-pointer rounded-3xl border border-slate-700 bg-slate-950/80 p-5 transition hover:border-cyan-500"
+              class="w-full text-left cursor-pointer rounded-3xl border border-slate-700 bg-slate-950/80 p-5 transition hover:border-cyan-500 focus-visible:outline-none focus-visible:border-cyan-500"
             >
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -96,7 +98,7 @@
                   <p>Statut : <span class="text-white">{{ room.status }}</span></p>
                 </div>
               </div>
-            </div>
+            </button>
           </div>
         </section>
 
@@ -162,10 +164,11 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue';
+import { nextTick, onMounted, ref, watch } from 'vue';
 import { fetchAdminRooms, fetchAdminRoom, renameAdminPlayer, kickAdminPlayer, deleteAdminRoom, loginAdmin, logoutAdmin } from '@/services/admin';
 
 const password = ref('');
+const passwordInputRef = ref(null);
 const authenticated = ref(false);
 const rooms = ref([]);
 const selectedRoom = ref(null);
@@ -179,6 +182,17 @@ const summarizeStats = (roomList) => {
   const playingCount = roomList.filter((room) => room.status === 'playing').length;
   stats.value = { roomCount: activeRooms, playerCount, playingCount };
 };
+
+const focusPasswordInput = async () => {
+  await nextTick();
+  passwordInputRef.value?.focus();
+};
+
+watch(authenticated, (isAuth) => {
+  if (!isAuth) {
+    focusPasswordInput();
+  }
+});
 
 const setError = (message) => {
   error.value = message;
@@ -315,6 +329,7 @@ onMounted(async () => {
     summarizeStats(roomList);
   } catch (err) {
     authenticated.value = false;
+    focusPasswordInput();
   }
 });
 </script>

@@ -1,10 +1,28 @@
 <script setup>
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useGameStore } from '@/stores/game';
 import CreateRoomModal from '@/components/CreateRoomModal.vue';
 
 const game = useGameStore();
 const showCreateModal = ref(false);
+const nameInputRef = ref(null);
+const joinCodeInputRef = ref(null);
+
+onMounted(() => {
+  if (!game.name.trim()) {
+    nameInputRef.value?.focus();
+  }
+});
+
+function onNameEnter() {
+  if (game.pendingInviteCode) {
+    game.joinFromInvite();
+  } else if (game.joinCodeInput.trim()) {
+    game.joinRoom();
+  } else {
+    joinCodeInputRef.value?.focus();
+  }
+}
 
 function onCreate(name) {
   game.createRoom(name);
@@ -37,12 +55,14 @@ function onCreate(name) {
       <div class="flex flex-col gap-2 text-center">
         <label class="text-xs uppercase tracking-widest text-[#8A8585] font-bold">Pseudo</label>
         <input
+            ref="nameInputRef"
             type="text"
             placeholder="Votre pseudo..."
             :value="game.name"
             :maxlength="game.MAX_NAME_LENGTH"
             class="input-flat p-4 text-center outline-none text-xl bg-transparent text-[var(--color-beige)] placeholder-[#555]"
             @input="game.setName($event.target.value)"
+            @keyup.enter="onNameEnter"
         />
       </div>
 
@@ -70,12 +90,14 @@ function onCreate(name) {
 
       <div class="flex gap-3 items-center">
         <input
+            ref="joinCodeInputRef"
             v-model="game.joinCodeInput"
             type="text"
             placeholder="CODE SALON..."
             maxlength="10"
             class="flex-1 bg-transparent border-b-2 border-[#333] focus:border-[var(--color-blue-main)] py-3 text-center outline-none font-mono tracking-widest uppercase text-sm text-[var(--color-beige)] placeholder-[#555] transition-colors"
             @input="game.joinCodeInput = $event.target.value.toUpperCase().slice(0, 10)"
+            @keyup.enter="game.joinRoom()"
         />
         <button
             type="button"

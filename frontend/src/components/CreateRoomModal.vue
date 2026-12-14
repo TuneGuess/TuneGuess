@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { MAX_NAME_LENGTH } from '@/utils/sanitize';
 
 const props = defineProps({
@@ -9,9 +9,29 @@ const props = defineProps({
 const emit = defineEmits(['close', 'create']);
 
 const roomName = ref('');
+const roomNameInputRef = ref(null);
 
-watch(() => props.open, (isOpen) => {
-  if (!isOpen) roomName.value = '';
+function onKeydown(e) {
+  if (e.key === 'Escape') emit('close');
+}
+
+watch(
+  () => props.open,
+  async (isOpen) => {
+    if (isOpen) {
+      window.addEventListener('keydown', onKeydown);
+      await nextTick();
+      roomNameInputRef.value?.focus();
+    } else {
+      window.removeEventListener('keydown', onKeydown);
+      roomName.value = '';
+    }
+  },
+  { immediate: true }
+);
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown);
 });
 
 function submit() {
@@ -46,6 +66,7 @@ function submit() {
             </p>
 
             <input
+                ref="roomNameInputRef"
                 v-model="roomName"
                 type="text"
                 placeholder="Nom du salon..."
