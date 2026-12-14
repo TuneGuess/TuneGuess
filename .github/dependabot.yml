@@ -23,6 +23,10 @@ updates:
     ignore:
       - dependency-name: node
         update-types: ['version-update:semver-major']
+      # Rester sur nginx stable (1.30-alpine), aligné sur le paquet nginx d'Alpine 3.24
+      # afin que `apk add --upgrade nginx` dans frontend/Dockerfile reste efficace (laisse passer 1.32+).
+      - dependency-name: nginxinc/nginx-unprivileged
+        versions: ['>= 1.31.0, < 1.32.0']
     schedule:
       interval: weekly
     cooldown:
