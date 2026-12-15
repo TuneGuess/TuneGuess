@@ -144,3 +144,66 @@ test('changer de salon quitte l\'ancien (pas de joueur fantôme)', async () => {
   const owned = roomManager.getAllRooms().filter((r) => r.players.some((p) => p.id === host.id));
   assert.equal(owned.length, 1);
 });
+
+test('platformConnected : suivi temps réel via update_players et conservation après game_over', async () => {
+  const { host, guest, code, room } = await roomWithTwoPlayers();
+
+  // 1. Après create_room + join_room : platformConnected === false pour hôte et invité
+  await host.next('update_players'); // état initial à 1 joueur (create_room)
+  const hostInitial = await host.next('update_players');
+  const guestInitial = await guest.next('update_players');
+  assert.equal(hostInitial.length, 2);
+  assert.equal(guestInitial.length, 2);
+  assert.equal(hostInitial.every((p: any) => p.platformConnected === false), true);
+  assert.equal(guestInitial.every((p: any) => p.platformConnected === false), true);
+
+  // 2. store_tracks invalide ne passe pas platformConnected à true
+  host.emit('store_tracks', { tracks: [] });
+  assert.match((await host.next('room_error')).message, /invalide/);
+  assert.equal(room.players.find((p) => p.id === host.id)?.platformConnected, false);
+
+  // 3. store_tracks valide par l'hôte -> update_players reçu par tous
+  host.emit('store_tracks', { tracks: tracks('p').slice(0, 1) });
+  const afterHostHostView = await host.next('update_players');
+  const afterHostGuestView = await guest.next('update_players');
+  for (const list of [afterHostHostView, afterHostGuestView]) {
+    assert.equal(list.find((p: any) => p.id === host.id)?.platformConnected, true);
+    assert.equal(list.find((p: any) => p.id === guest.id)?.platformConnected, false);
+  }
+
+  // 4. Un 3e joueur rejoint et voit l'hôte connecté et les autres non connectés
+  const third = await connect();
+  third.emit('join_room', { roomCode: code, playerName: 'Trois' });
+  await third.next('room_joined');
+  await host.next('update_players');
+  await guest.next('update_players');
+  const thirdView = await third.next('update_players');
+  assert.equal(thirdView.find((p: any) => p.id === host.id)?.platformConnected, true);
+  assert.equal(thirdView.find((p: any) => p.id === guest.id)?.platformConnected, false);
+  assert.equal(thirdView.find((p: any) => p.id === third.id)?.platformConnected, false);
+
+  // 5. store_tracks valide par l'invité -> platformConnected === true
+  guest.emit('store_tracks', { tracks: tracks('q').slice(0, 1) });
+  const afterGuestHostView = await host.next('update_players');
+  await guest.next('update_players');
+  await third.next('update_players');
+  assert.equal(afterGuestHostView.find((p: any) => p.id === host.id)?.platformConnected, true);
+  assert.equal(afterGuestHostView.find((p: any) => p.id === guest.id)?.platformConnected, true);
+  assert.equal(afterGuestHostView.find((p: any) => p.id === third.id)?.platformConnected, false);
+
+  // 6. Après fin de partie (game_over), platformConnected reste conservé pour les joueurs connectés
+  host.emit('update_settings', { maxRounds: 2 });
+  host.emit('start_game');
+  await host.next('new_question');
+  room.roundEndsAtMs = Date.now() - 1;
+  host.emit('next_round');
+  await host.next('new_question');
+  room.roundEndsAtMs = Date.now() - 1;
+  host.emit('next_round');
+  await host.next('game_over');
+
+  assert.equal(room.status, 'waiting');
+  assert.equal(room.players.find((p) => p.id === host.id)?.platformConnected, true);
+  assert.equal(room.players.find((p) => p.id === guest.id)?.platformConnected, true);
+  assert.equal(room.players.find((p) => p.id === third.id)?.platformConnected, false);
+});

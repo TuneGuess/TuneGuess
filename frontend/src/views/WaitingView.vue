@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useGameStore } from '@/stores/game';
 
@@ -18,6 +18,7 @@ const jellyfinInputRef = ref(null);
 const lastfmInputRef = ref(null);
 const listenbrainzInputRef = ref(null);
 const roundDurationInputRef = ref(null);
+const connectedPlayersCount = computed(() => game.players.filter((p) => p.platformConnected).length);
 
 watch(activeProviderTab, async (tab) => {
   await nextTick();
@@ -141,26 +142,59 @@ onMounted(() => {
         :enter="{ opacity: 1, y: 0, transition: { delay: 260, duration: 500 } }"
         class="border-2 border-[#333] rounded-2xl bg-[var(--color-dark)] p-6 md:p-8 w-full text-center"
     >
-      <h3 class="text-xs uppercase tracking-widest text-[#8A8585] font-bold mb-6">Joueurs</h3>
-      <div class="grid grid-cols-2 md:grid-cols-3 gap-4 mb-8">
-        <template v-if="game.players.length > 0">
-          <div
-              v-for="(p, i) in game.players"
-              :key="p.id"
-              v-motion
-              :initial="{ opacity: 0, scale: 0.8 }"
-              :visible="{ opacity: 1, scale: 1, transition: { delay: i * 60, type: 'spring' } }"
-              class="p-4 border-2 border-[#333] rounded-xl font-bold text-center flex items-center justify-center gap-2 hover:border-[var(--color-blue-main)] transition-colors h-16 text-[var(--color-beige)] bg-black/20"
-          >
-            <span class="truncate">{{ p.name }}</span>
-            <span v-if="p.isHost" class="text-sm" title="Hôte">👑</span>
-          </div>
-        </template>
-        <p v-else class="col-span-full text-[#8A8585] text-sm flex items-center justify-center gap-3 py-4">
-          <span class="inline-block w-4 h-4 border-2 border-[#333] border-t-[var(--color-blue-main)] rounded-full animate-spin" />
-          Connexion...
-        </p>
+      <div class="flex items-center justify-center gap-3 mb-6">
+        <h3 class="text-xs uppercase tracking-widest text-[#8A8585] font-bold">Joueurs</h3>
+        <span
+            v-if="game.players.length > 0"
+            class="text-[11px] font-bold px-2.5 py-0.5 rounded-full border transition-colors"
+            :class="connectedPlayersCount === game.players.length
+              ? 'border-green-500/40 bg-green-950/20 text-green-400'
+              : 'border-[#333] bg-black/30 text-[#8A8585]'"
+        >
+          {{ connectedPlayersCount }}/{{ game.players.length }} connecté{{ connectedPlayersCount > 1 ? 's' : '' }}
+        </span>
       </div>
+      <ul v-if="game.players.length > 0" role="list" class="grid grid-cols-2 md:grid-cols-3 gap-4 mb-8">
+        <li
+            v-for="(p, i) in game.players"
+            :key="p.id"
+            v-motion
+            :initial="{ opacity: 0, scale: 0.8 }"
+            :visible="{ opacity: 1, scale: 1, transition: { delay: i * 60, type: 'spring' } }"
+            class="min-h-[4.75rem] py-3 px-4 border-2 rounded-xl text-center flex flex-col items-center justify-center gap-1.5 transition-colors"
+            :class="p.platformConnected
+              ? 'border-green-500/40 bg-green-950/20 hover:border-green-400/70'
+              : 'border-[#333] bg-black/20 hover:border-[var(--color-blue-main)]'"
+        >
+          <div class="flex items-center justify-center gap-1.5 max-w-full font-bold text-[var(--color-beige)]">
+            <span class="truncate">{{ p.name }}</span>
+            <span v-if="p.isHost" class="text-sm shrink-0" role="img" aria-label="Hôte" title="Hôte">👑</span>
+          </div>
+          <span
+              v-if="p.platformConnected"
+              class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-green-400"
+          >
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 shrink-0">
+              <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.857-9.809a.75.75 0 00-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 10-1.06 1.061l2.5 2.5a.75.75 0 001.137-.089l4-5.5z" clip-rule="evenodd" />
+            </svg>
+            Connecté
+          </span>
+          <span
+              v-else
+              class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#8A8585]"
+          >
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" class="w-3.5 h-3.5 shrink-0">
+              <circle cx="10" cy="10" r="7.25" />
+              <path stroke-linecap="round" d="M7 10h6" />
+            </svg>
+            Non connecté
+          </span>
+        </li>
+      </ul>
+      <p v-else class="text-[#8A8585] text-sm flex items-center justify-center gap-3 py-4 mb-8">
+        <span class="inline-block w-4 h-4 border-2 border-[#333] border-t-[var(--color-blue-main)] rounded-full animate-spin" />
+        Connexion...
+      </p>
 
       <div
           v-if="game.roomError"

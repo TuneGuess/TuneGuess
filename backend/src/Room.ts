@@ -129,6 +129,8 @@ export class Room {
     if (jellyfin) this.jellyfinSources[playerId] = jellyfin;
     else delete this.jellyfinSources[playerId];
     if (!this.selectionCounts[playerId]) this.selectionCounts[playerId] = 0;
+    const player = this.players.find((p) => p.id === playerId);
+    if (player) player.platformConnected = tracks.length > 0;
   }
 
   public async selectNextQuestion() {

@@ -422,6 +422,7 @@ function getRoomSummary(room: Room) {
       name: player.name,
       score: player.score,
       isHost: player.isHost,
+      platformConnected: player.platformConnected,
     })),
     settings: room.settings,
   };
@@ -817,6 +818,7 @@ io.on('connection', (socket: Socket) => {
       return;
     }
     room.storeTracks(socket.id, parsed.tracks, parsed.jellyfin);
+    emitRoomPlayers(room);
   });
 
   socket.on('start_game', async () => {

@@ -315,6 +315,8 @@ export const useGameStore = defineStore('game', () => {
     });
 
     socket.on('room_joined', (data) => {
+      resetLinkedProviders();
+      gameOver.value = null;
       roomId.value = data.roomId;
       roomCode.value = data.code;
       roomName.value = data.name;
@@ -367,6 +369,8 @@ export const useGameStore = defineStore('game', () => {
     });
 
     socket.on('left_room', () => {
+      resetLinkedProviders();
+      gameOver.value = null;
       roomId.value = null;
       roomCode.value = '';
       roomName.value = '';
@@ -636,6 +640,16 @@ export const useGameStore = defineStore('game', () => {
     jellyfinCode.value = null;
     jellyfinSecret.value = null;
     jellyfinConnecting.value = false;
+  }
+
+  function resetLinkedProviders() {
+    spotifyLinked.value = false;
+    youtubeLinked.value = false;
+    jellyfinLinked.value = false;
+    lastfmLinked.value = false;
+    listenbrainzLinked.value = false;
+    listenbrainzConnecting.value = false;
+    cancelJellyfin();
   }
 
   const linkedProvider = computed(() => {
