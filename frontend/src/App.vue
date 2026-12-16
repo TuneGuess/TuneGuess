@@ -9,7 +9,7 @@ const router = useRouter();
 const route = useRoute();
 const game = useGameStore();
 const isGame = computed(() => route.name === 'game');
-const isWide = computed(() => ['lobby', 'waiting', 'game'].includes(route.name));
+const isWide = computed(() => ['lobby', 'waiting', 'game', 'credits', 'legal'].includes(route.name));
 
 onMounted(() => {
   game.initFromRoute(router);
