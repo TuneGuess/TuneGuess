@@ -65,8 +65,11 @@ export class Room {
   public currentQuestion: { track: StoredTrack; playerId: string; ownerIds: string[]; mediaKey: string | null } | null = null;
   /** Question telle qu'envoyée aux joueurs, renvoyée à qui se reconnecte en cours de manche. */
   public currentQuestionData: unknown = null;
-  /** Réponse de chaque joueur pour la manche en cours (pour la lui renvoyer s'il se reconnecte). */
-  public answers = new Map<string, { correct: boolean; correctPlayerId: string; correctPlayerIds: string[] }>();
+  /** Réponse de chaque joueur pour la manche en cours (renvoyée s'il se reconnecte, révélée à tous en fin de manche). */
+  public answers = new Map<string, {
+    correct: boolean; correctPlayerId: string; correctPlayerIds: string[];
+    answerPlayerId: string; points: number; elapsedMs: number;
+  }>();
   public answeredPlayers = new Set<string>();
   public roundStartedAtMs: number | null = null;
   public roundEndsAtMs: number | null = null;
@@ -256,10 +259,13 @@ export class Room {
     const isCorrect = this.currentQuestion.ownerIds.includes(answerPlayerId);
     const player = this.players.find((p) => p.id === playerId);
 
+    const elapsedMs = Math.max(nowMs - this.roundStartedAtMs, 0);
+    let points = 0;
     if (isCorrect && player) {
       const duration = this.roundEndsAtMs - this.roundStartedAtMs;
-      const progress = Math.min(Math.max((nowMs - this.roundStartedAtMs) / duration, 0), 1);
-      player.score += Math.round(MAX_POINTS - (MAX_POINTS - MIN_POINTS) * progress);
+      const progress = Math.min(elapsedMs / duration, 1);
+      points = Math.round(MAX_POINTS - (MAX_POINTS - MIN_POINTS) * progress);
+      player.score += points;
     }
 
     const result = {
@@ -267,7 +273,7 @@ export class Room {
       correctPlayerId: this.currentQuestion.playerId,
       correctPlayerIds: this.currentQuestion.ownerIds,
     };
-    this.answers.set(playerId, result);
+    this.answers.set(playerId, { ...result, answerPlayerId, points, elapsedMs });
     return result;
   }
 
@@ -305,15 +311,26 @@ export class Room {
     const allAnswered = totalPlayers > 0 ? answeredCount >= totalPlayers : false;
     const canProceed = timeExpired || allAnswered;
 
+    const revealed = canProceed && !!this.currentQuestion;
     return {
       endsAtMs: this.roundEndsAtMs,
+      // Temps restant et durée : le client cale son compte à rebours sans dépendre de son horloge.
+      remainingMs: this.roundEndsAtMs !== null ? Math.max(this.roundEndsAtMs - nowMs, 0) : 0,
+      durationMs: this.roundEndsAtMs !== null && this.roundStartedAtMs !== null ? this.roundEndsAtMs - this.roundStartedAtMs : 0,
       totalPlayers,
       answeredCount,
+      // Qui a répondu (pas quoi) : affiché pendant la manche.
+      answeredIds: [...this.answeredPlayers],
       timeExpired,
       allAnswered,
       canProceed,
-      // Manche finie : la réponse est révélée à tous, y compris à ceux qui n'ont pas répondu.
-      correctPlayerIds: canProceed && this.currentQuestion ? this.currentQuestion.ownerIds : null,
+      // Manche finie : la réponse et les réponses de chacun sont révélées à tous.
+      correctPlayerIds: revealed ? this.currentQuestion!.ownerIds : null,
+      answers: revealed
+        ? [...this.answers.entries()].map(([playerId, a]) => ({
+          playerId, answerPlayerId: a.answerPlayerId, correct: a.correct, points: a.points, elapsedMs: a.elapsedMs,
+        }))
+        : null,
     };
   }
 }

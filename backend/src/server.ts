@@ -849,7 +849,7 @@ io.on('connection', (socket: Socket) => {
     if (room.status === 'playing' && room.currentQuestionData) {
       socket.emit('new_question', room.currentQuestionData);
       const answer = room.answers.get(player.id);
-      if (answer) socket.emit('answer_result', answer);
+      if (answer) socket.emit('answer_result', { correct: answer.correct, correctPlayerId: answer.correctPlayerId, correctPlayerIds: answer.correctPlayerIds });
       emitRoundState(room);
     }
   });

@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, watch } from 'vue';
+import { computed, onMounted, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useGameStore } from '@/stores/game';
 import AppHeader from '@/components/AppHeader.vue';
@@ -8,6 +8,8 @@ import AppFooter from '@/components/AppFooter.vue';
 const router = useRouter();
 const route = useRoute();
 const game = useGameStore();
+const isGame = computed(() => route.name === 'game');
+const isWide = computed(() => ['lobby', 'waiting', 'game'].includes(route.name));
 
 onMounted(() => {
   game.initFromRoute(router);
@@ -31,16 +33,19 @@ watch(
 </script>
 
 <template>
-  <div class="min-h-screen flex flex-col items-center font-[Unageo] relative">
-    <div class="app-bg" aria-hidden="true" />
-    <AppHeader />
-    <main class="w-full max-w-5xl px-4 sm:px-6 relative z-10 flex-1 flex flex-col">
+  <div class="min-h-screen flex flex-col items-center font-[Unageo] bg-[var(--tg-bg)] text-[var(--tg-text)]">
+    <AppHeader v-if="!isGame" />
+    <!-- Accueil, salon et partie gèrent leur propre largeur ; les pages de contenu gardent une colonne. -->
+    <main
+      class="w-full flex-1 flex flex-col"
+      :class="isWide ? '' : 'max-w-5xl px-4 sm:px-6'"
+    >
       <RouterView v-slot="{ Component }">
         <Transition name="page" mode="out-in">
           <component :is="Component" :key="route.path" />
         </Transition>
       </RouterView>
     </main>
-    <AppFooter />
+    <AppFooter v-if="!isGame && route.name !== 'waiting'" />
   </div>
 </template>

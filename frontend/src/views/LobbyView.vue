@@ -1,234 +1,202 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useGameStore } from '@/stores/game';
 import CreateRoomModal from '@/components/CreateRoomModal.vue';
+import { colorAt } from '@/utils/playerColors';
 
 const game = useGameStore();
 const showCreateModal = ref(false);
 const nameInputRef = ref(null);
 const joinCodeInputRef = ref(null);
 
+const SERVICES = ['YouTube Music', 'ListenBrainz', 'Jellyfin', 'Spotify', 'Last.fm'];
+
+const playerName = computed({
+  get: () => game.name,
+  set: (v) => game.setName(v),
+});
+
+const roomErrorText = computed(() =>
+  typeof game.roomError === 'object' ? game.roomError?.message : game.roomError
+);
+
 onMounted(() => {
-  if (!game.name.trim()) {
-    nameInputRef.value?.focus();
-  }
+  if (!game.name.trim()) nameInputRef.value?.focus();
 });
 
 function onNameEnter() {
-  if (game.pendingInviteCode) {
-    game.joinFromInvite();
-  } else if (game.joinCodeInput.trim()) {
-    game.joinRoom();
-  } else {
-    joinCodeInputRef.value?.focus();
-  }
+  if (game.pendingInviteCode) game.joinFromInvite();
+  else if (game.joinCodeInput.trim()) game.joinRoom();
+  else joinCodeInputRef.value?.focus();
+}
+
+function onCodeInput(e) {
+  game.joinCodeInput = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
 }
 
 function onCreate(name) {
   game.createRoom(name);
   showCreateModal.value = false;
 }
+
+function roomDots(room) {
+  return Array.from({ length: Math.min(room.playerCount, 4) }, (_, i) => colorAt(i));
+}
 </script>
 
 <template>
-  <div class="flex flex-col gap-10 mt-2 pb-8 max-w-4xl mx-auto px-4">
-    <header
-        v-motion
-        :initial="{ opacity: 0, y: 40 }"
-        :enter="{ opacity: 1, y: 0, transition: { duration: 700 } }"
-        class="text-center"
-    >
-      <h1 class="text-5xl md:text-6xl font-black mb-3 text-[var(--color-beige)]">
-        Bienvenue !
-      </h1>
-      <p class="text-[#8A8585] text-base md:text-lg max-w-md mx-auto">
-        Créez une partie ou rejoignez un salon
-      </p>
-    </header>
-
-    <div
-        v-motion
-        :initial="{ opacity: 0, y: 30, scale: 0.96 }"
-        :enter="{ opacity: 1, y: 0, scale: 1, transition: { delay: 150, duration: 600 } }"
-        class="max-w-md mx-auto w-full flex flex-col gap-6"
-    >
-      <div class="flex flex-col gap-2 text-center">
-        <label class="text-xs uppercase tracking-widest text-[#8A8585] font-bold">Pseudo</label>
-        <input
-            ref="nameInputRef"
-            type="text"
-            placeholder="Votre pseudo..."
-            :value="game.name"
-            :maxlength="game.MAX_NAME_LENGTH"
-            class="input-flat p-4 text-center outline-none text-xl bg-transparent text-[var(--color-beige)] placeholder-[#555]"
-            @input="game.setName($event.target.value)"
-            @keyup.enter="onNameEnter"
-        />
+  <div class="w-full max-w-[1200px] mx-auto px-5 sm:px-8 pt-2 sm:pt-6 pb-16 flex flex-col gap-16 sm:gap-[72px]">
+    <section class="flex flex-wrap gap-10 lg:gap-12 items-center">
+      <div class="flex-[999_1_520px] min-w-0 flex flex-col gap-6">
+        <p class="self-start inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[var(--tg-surface-2)] text-sm font-bold text-[var(--tg-blue-light)]">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
+          Blind test entre amis, avec vos musiques
+        </p>
+        <h1 class="m-0 text-[52px] sm:text-[72px] lg:text-[88px] leading-[0.95] tracking-[-0.045em] font-extrabold">
+          À qui est<br>ce <span class="text-[var(--tg-blue)]">morceau</span>&nbsp;?
+        </h1>
+        <p class="m-0 text-lg sm:text-xl leading-relaxed text-[var(--tg-text-soft)] max-w-[520px]">
+          Chacun connecte son compte. Un extrait tiré de l'écoute d'un joueur passe : trouvez de qui il vient, le plus vite possible.
+        </p>
+        <ul class="flex flex-wrap gap-2 text-sm font-semibold text-[var(--tg-text-soft)] list-none p-0 m-0" aria-label="Services compatibles">
+          <li v-for="s in SERVICES" :key="s" class="px-3.5 py-2 border-2 border-[var(--tg-line)] rounded-full">{{ s }}</li>
+        </ul>
       </div>
 
-      <Transition name="page">
+      <div class="flex-[1_1_380px] min-w-0 tg-paper tg-paper-shadow p-6 sm:p-8 flex flex-col gap-5">
         <div
-            v-if="game.pendingInviteCode"
-            v-motion
-            :initial="{ opacity: 0, scale: 0.95 }"
-            :enter="{ opacity: 1, scale: 1 }"
-            class="p-4 rounded-2xl border-2 border-[var(--color-blue-main)] bg-[var(--color-dark)] text-sm"
+          v-if="game.pendingInviteCode"
+          class="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[var(--tg-paper-2)] text-[15px] font-semibold"
         >
-          <p class="mb-3 text-[#8A8585] text-center">
-            Invitation au salon
-            <span class="room-badge ml-1">{{ game.pendingInviteCode }}</span>
-          </p>
-          <button
-              type="button"
-              class="w-full btn-primary py-3 rounded-full font-black cursor-pointer text-sm"
-              @click="game.joinFromInvite()"
-          >
-            Rejoindre ce salon
-          </button>
+          <span>Tu es invité dans le salon <strong class="tracking-[0.18em]">{{ game.pendingInviteCode }}</strong></span>
         </div>
-      </Transition>
 
-      <div class="flex gap-3 items-center">
-        <input
-            ref="joinCodeInputRef"
-            v-model="game.joinCodeInput"
-            type="text"
-            placeholder="CODE SALON..."
-            maxlength="10"
-            class="flex-1 bg-transparent border-b-2 border-[#333] focus:border-[var(--color-blue-main)] py-3 text-center outline-none font-mono tracking-widest uppercase text-sm text-[var(--color-beige)] placeholder-[#555] transition-colors"
-            @input="game.joinCodeInput = $event.target.value.toUpperCase().slice(0, 10)"
-            @keyup.enter="game.joinRoom()"
-        />
-        <button
-            type="button"
-            class="btn-secondary px-6 py-2.5 text-sm font-bold shrink-0 cursor-pointer"
-            @click="game.joinRoom()"
-        >
-          Rejoindre
-        </button>
-      </div>
+        <div class="flex flex-col gap-2">
+          <label for="pseudo" class="text-sm font-bold">Ton pseudo</label>
+          <input
+            id="pseudo"
+            ref="nameInputRef"
+            v-model="playerName"
+            :maxlength="game.MAX_NAME_LENGTH"
+            placeholder="Ex. Léa"
+            autocomplete="nickname"
+            class="tg-field text-xl font-bold px-[18px] py-3.5"
+            @keyup.enter="onNameEnter"
+          />
+        </div>
 
-      <p v-if="game.roomError" class="text-[var(--accent-pink)] text-sm text-center animate-pulse font-medium">
-        {{ game.roomError }}
-      </p>
+        <div class="flex flex-col gap-2">
+          <label for="code" class="text-sm font-bold">Code du salon</label>
+          <div class="flex gap-2.5">
+            <input
+              id="code"
+              ref="joinCodeInputRef"
+              :value="game.joinCodeInput"
+              maxlength="10"
+              placeholder="K7Q2M"
+              autocomplete="off"
+              class="tg-field flex-1 min-w-0 text-[26px] sm:text-[28px] font-extrabold tracking-[0.3em] uppercase text-center p-3"
+              @input="onCodeInput"
+              @keyup.enter="game.joinRoom()"
+            />
+            <button
+              type="button"
+              class="btn-ink rounded-2xl px-5 sm:px-[22px] font-bold text-[17px] cursor-pointer"
+              @click="game.joinRoom()"
+            >
+              Rejoindre
+            </button>
+          </div>
+        </div>
 
-      <div class="relative flex items-center gap-3 py-1">
-        <div class="flex-1 h-px bg-[#333]" />
-        <span class="text-xs text-[#555] uppercase tracking-wider">ou</span>
-        <div class="flex-1 h-px bg-[#333]" />
-      </div>
-
-      <button
-          type="button"
-          class="btn-primary p-4 rounded-full font-black cursor-pointer w-full text-lg"
-          @click="showCreateModal = true"
-      >
-        ✦ Créer une partie
-      </button>
-    </div>
-
-    <section class="mt-12">
-      <h2
-          v-motion
-          :initial="{ opacity: 0 }"
-          :enter="{ opacity: 1, transition: { delay: 300 } }"
-          class="text-center text-xs uppercase tracking-widest text-[#8A8585] font-bold mb-8"
-      >
-        Salons en attente
-      </h2>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
-        <p
-            v-if="game.activeRooms.length === 0"
-            v-motion
-            :initial="{ opacity: 0 }"
-            :enter="{ opacity: 1, transition: { delay: 400 } }"
-            class="col-span-full text-center text-[#8A8585] py-12 border-2 border-dashed border-[#333] rounded-2xl"
-        >
-          <span class="text-3xl block mb-2 opacity-40">♪</span>
-          Aucun salon en attente — soyez le premier !
+        <p v-if="roomErrorText" role="alert" class="m-0 px-4 py-3 rounded-2xl bg-[#FFE3EA] text-[#7A1E36] text-[15px] font-semibold">
+          {{ roomErrorText }}
         </p>
 
+        <div class="flex items-center gap-3 text-[13px] font-bold text-[var(--tg-paper-muted)]" aria-hidden="true">
+          <span class="flex-1 h-0.5 bg-[var(--tg-paper-line)]" />ou<span class="flex-1 h-0.5 bg-[var(--tg-paper-line)]" />
+        </div>
+
         <button
-            v-for="(room, i) in game.activeRooms"
-            :key="room.id"
-            v-motion
-            :initial="{ opacity: 0, y: 20 }"
-            :visible="{ opacity: 1, y: 0, transition: { delay: 350 + i * 80, duration: 450 } }"
-            type="button"
-            class="flex flex-col items-start p-6 border-2 border-[var(--color-beige)] rounded-2xl bg-[var(--color-dark)] text-left cursor-pointer group transition-all duration-200 hover:-translate-y-1 hover:border-[var(--color-blue-main)]"
-            @click="game.joinRoom(room.code)"
+          type="button"
+          class="btn-primary flex justify-center items-center gap-2.5 p-[18px] text-xl cursor-pointer"
+          @click="showCreateModal = true"
         >
-          <span class="bg-[var(--color-blue-main)] text-white text-xs font-bold px-3 py-1 rounded-full mb-4 tracking-wider uppercase">
-            {{ room.code }}
-          </span>
-
-          <h3 class="font-black text-xl truncate text-[var(--color-beige)] w-full transition-colors">
-            {{ room.name }}
-          </h3>
-
-          <div class="flex items-center gap-2 mt-4">
-            <div class="flex -space-x-1">
-              <span
-                  v-for="n in Math.min(room.playerCount, 4)"
-                  :key="n"
-                  class="w-2 h-2 rounded-full bg-[var(--color-blue-main)]"
-              />
-            </div>
-            <p class="text-sm text-[#8A8585]">
-              {{ room.playerCount }} / {{ room.maxPlayers }} joueurs
-            </p>
-          </div>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          Créer une partie
         </button>
       </div>
     </section>
 
-    <!-- Section d'explication de l'objectif de l'application (requis pour la validation Google OAuth) -->
-    <section 
-        v-motion
-        :initial="{ opacity: 0, y: 30 }"
-        :enter="{ opacity: 1, y: 0, transition: { delay: 400, duration: 600 } }"
-        class="mt-16 p-8 rounded-3xl border border-[#333] bg-[var(--color-dark)]/50 backdrop-blur-md"
-    >
-      <h2 class="text-2xl font-black mb-4 text-[var(--color-beige)] text-center">
-        Qu'est-ce que TuneGuess ?
-      </h2>
-      <p class="text-[#8A8585] text-center max-w-2xl mx-auto mb-8 leading-relaxed">
-        TuneGuess est un jeu de blind test musical en temps réel et auto-hébergé. 
-        Le but est simple : créez un salon, invitez vos amis et devinez les chansons qui défilent le plus rapidement possible pour accumuler des points.
+    <section id="salons" class="flex flex-col gap-5 scroll-mt-6">
+      <div class="flex items-baseline justify-between flex-wrap gap-2">
+        <h2 class="m-0 text-[28px] sm:text-[32px]">Salons ouverts</h2>
+        <p class="m-0 text-[15px] text-[var(--tg-muted)]">Mis à jour en direct</p>
+      </div>
+      <p
+        v-if="game.activeRooms.length === 0"
+        class="m-0 py-12 text-center text-[var(--tg-muted)] border-2 border-dashed border-[var(--tg-line)] rounded-[22px]"
+      >
+        Aucun salon en attente pour l'instant. Crée le premier !
       </p>
+      <div v-else class="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+        <button
+          v-for="room in game.activeRooms"
+          :key="room.id"
+          type="button"
+          class="tg-lift flex flex-col gap-[18px] p-[22px] text-left border-2 border-[var(--tg-line)] hover:border-[var(--tg-blue)] rounded-[22px] bg-[var(--tg-surface)] cursor-pointer"
+          @click="game.joinRoom(room.code)"
+        >
+          <span class="flex justify-between items-center w-full gap-3">
+            <span class="tg-chip-code">{{ room.code }}</span>
+            <span class="text-sm text-[var(--tg-muted)]">{{ room.settings.maxRounds }} manches · {{ room.settings.roundDuration }} s</span>
+          </span>
+          <span class="text-2xl font-bold tracking-[-0.02em] truncate w-full">{{ room.name }}</span>
+          <span class="flex justify-between items-center w-full">
+            <span class="flex" aria-hidden="true">
+              <span
+                v-for="(c, i) in roomDots(room)"
+                :key="i"
+                class="w-[34px] h-[34px] -mr-2 rounded-full border-[3px] border-[var(--tg-surface)]"
+                :style="{ background: c }"
+              />
+            </span>
+            <span class="text-[15px] font-bold">{{ room.playerCount }} / {{ room.maxPlayers }} joueurs</span>
+          </span>
+        </button>
+      </div>
+    </section>
 
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
-        <div class="p-5 rounded-2xl border border-[#222] bg-[var(--color-dark)] flex flex-col gap-2">
-          <span class="text-2xl">🎵</span>
-          <h3 class="font-bold text-[var(--color-beige)]">Vos Propres Musiques</h3>
-          <p class="text-[#8A8585] leading-relaxed">
-            Jouez avec vos morceaux favoris en connectant vos comptes Spotify, YouTube Music, Jellyfin, Last.fm ou ListenBrainz.
+    <!-- Explication de l'application : requise pour la validation Google OAuth. -->
+    <section id="comment" class="flex flex-col gap-5 scroll-mt-6">
+      <div class="flex flex-col gap-2 max-w-3xl">
+        <h2 class="m-0 text-[28px] sm:text-[32px]">Qu'est-ce que TuneGuess ?</h2>
+        <p class="m-0 text-[var(--tg-text-soft)] leading-relaxed">
+          TuneGuess est un jeu de blind test musical en temps réel, open source et auto-hébergé. Créez un salon, invitez vos amis,
+          et devinez à qui appartient chaque morceau qui passe pour accumuler des points.
+        </p>
+      </div>
+      <div class="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-4">
+        <div class="p-7 rounded-[22px] bg-[var(--tg-surface)] flex flex-col gap-3">
+          <span class="text-5xl font-extrabold leading-none text-[var(--tg-blue)]">1</span>
+          <h3 class="m-0 text-[22px]">Créez un salon</h3>
+          <p class="m-0 text-[var(--tg-text-soft)] leading-relaxed">Partagez le code ou le lien d'invitation. Jusqu'à 10 joueurs.</p>
+        </div>
+        <div class="p-7 rounded-[22px] bg-[var(--tg-surface)] flex flex-col gap-3">
+          <span class="text-5xl font-extrabold leading-none text-[var(--tg-lilac)]">2</span>
+          <h3 class="m-0 text-[22px]">Connectez votre musique</h3>
+          <p class="m-0 text-[var(--tg-text-soft)] leading-relaxed">
+            YouTube Music, ListenBrainz, Jellyfin, Spotify ou Last.fm. Vos jetons de connexion et votre historique ne servent qu'à la partie et ne sont jamais stockés durablement.
           </p>
         </div>
-
-        <div class="p-5 rounded-2xl border border-[#222] bg-[var(--color-dark)] flex flex-col gap-2">
-          <span class="text-2xl">⚡</span>
-          <h3 class="font-bold text-[var(--color-beige)]">Multijoueur Instantané</h3>
-          <p class="text-[#8A8585] leading-relaxed">
-            Rejoignez ou créez des salons instantanément grâce à un code de salon ou un lien d'invitation direct.
-          </p>
-        </div>
-
-        <div class="p-5 rounded-2xl border border-[#222] bg-[var(--color-dark)] flex flex-col gap-2">
-          <span class="text-2xl">🔒</span>
-          <h3 class="font-bold text-[var(--color-beige)]">Respect de la Vie Privée</h3>
-          <p class="text-[#8A8585] leading-relaxed">
-            L'application est open-source. Vos tokens de connexion et historiques de lecture sont traités localement et ne sont jamais stockés de manière permanente.
-          </p>
+        <div class="p-7 rounded-[22px] bg-[var(--tg-surface)] flex flex-col gap-3">
+          <span class="text-5xl font-extrabold leading-none text-[var(--tg-teal)]">3</span>
+          <h3 class="m-0 text-[22px]">Devinez vite</h3>
+          <p class="m-0 text-[var(--tg-text-soft)] leading-relaxed">Plus vous répondez tôt, plus vous marquez : de 1000 à 100 points par manche.</p>
         </div>
       </div>
     </section>
 
-    <CreateRoomModal
-        :open="showCreateModal"
-        @close="showCreateModal = false"
-        @create="onCreate"
-    />
+    <CreateRoomModal :open="showCreateModal" @close="showCreateModal = false" @create="onCreate" />
   </div>
 </template>

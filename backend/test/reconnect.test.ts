@@ -61,6 +61,13 @@ test('fin de manche : la réponse est diffusée à tous, et seulement une fois l
   while (host.count('round_state') > 0) done = await host.next('round_state'); // dernier état reçu
   assert.equal(done.canProceed, true);
   assert.deepEqual(done.correctPlayerIds, [owner]);
+  assert.deepEqual(pending.answers, null, 'réponses des autres cachées pendant la manche');
+  assert.deepEqual(pending.answeredIds, [host.id]);
+  const byPlayer = Object.fromEntries(done.answers.map((x: any) => [x.playerId, x]));
+  assert.equal(byPlayer[host.id].answerPlayerId, owner);
+  assert.equal(byPlayer[host.id].correct, true);
+  assert.ok(byPlayer[host.id].points >= 100 && byPlayer[host.id].points <= 1000);
+  assert.equal(byPlayer[guest.id].answerPlayerId, host.id);
   host.ws.close();
   guest.ws.close();
 });

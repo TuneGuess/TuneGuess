@@ -3,6 +3,7 @@ import { ref, computed } from 'vue';
 import { socket } from '@/services/socket';
 import { sanitizeInput, MAX_NAME_LENGTH } from '@/utils/sanitize';
 import { API_BASE } from '@/config';
+import { colorAt } from '@/utils/playerColors';
 
 let listenersBound = false;
 let oauthHandled = false;
@@ -62,6 +63,16 @@ export const useGameStore = defineStore('game', () => {
   const startTime = ref(null);
   const gameOver = ref(null);
   const roundState = ref(null);
+  // Compte à rebours calé sur le temps restant envoyé par le serveur (pas sur l'horloge du client).
+  const roundDeadline = ref(null);
+  const roundDurationMs = ref(30000);
+  // Choix envoyé pour la manche en cours ; sa justesse n'est affichée qu'en fin de manche.
+  const myPick = ref(null);
+  // Scores au début de la manche : affichés pendant la manche pour ne pas trahir les bonnes réponses.
+  const roundStartScores = ref({});
+  const roundTrack = ref(null);
+  const roundInfo = ref({ round: 0, maxRounds: 0 });
+  const fastestAnswer = ref(null);
   const spotifyProfileName = ref(localStorage.getItem('spotify_profile_name') || '');
 
   const inviteLink = computed(() =>
@@ -396,6 +407,13 @@ export const useGameStore = defineStore('game', () => {
 
     socket.on('new_question', (data) => {
       loadingRound.value = false;
+      if (data.round === 1) fastestAnswer.value = null;
+      myPick.value = null;
+      roundTrack.value = data.track;
+      roundInfo.value = { round: data.round, maxRounds: data.maxRounds };
+      roundStartScores.value = Object.fromEntries(players.value.map((p) => [p.id, p.score]));
+      roundDurationMs.value = (settings.value.roundDuration || 30) * 1000;
+      roundDeadline.value = Date.now() + roundDurationMs.value;
       currentTrack.value = data.track;
       gamePlayers.value = data.players;
       answerResult.value = null;
@@ -411,6 +429,15 @@ export const useGameStore = defineStore('game', () => {
 
     socket.on('round_state', (state) => {
       roundState.value = state;
+      if (typeof state?.remainingMs === 'number') roundDeadline.value = Date.now() + state.remainingMs;
+      if (state?.durationMs) roundDurationMs.value = state.durationMs;
+      // Réponse la plus rapide de la partie, pour l'écran de fin.
+      for (const a of state?.answers || []) {
+        if (a.correct && (!fastestAnswer.value || a.elapsedMs < fastestAnswer.value.elapsedMs)) {
+          const who = players.value.find((p) => p.id === a.playerId);
+          fastestAnswer.value = { name: who?.name || '?', elapsedMs: a.elapsedMs, track: roundTrack.value?.name || '' };
+        }
+      }
     });
 
     socket.on('no_tracks', () => {
@@ -587,8 +614,19 @@ export const useGameStore = defineStore('game', () => {
 
   // Les points sont calculés par le serveur à partir de l'heure de réception.
   function submitGuess(playerId) {
-    if (!startTime.value) return;
+    if (!startTime.value || myPick.value || roundState.value?.canProceed) return;
+    myPick.value = playerId;
     socket.emit('answer', { playerId });
+  }
+
+  /** Couleur stable d'un joueur : son rang d'arrivée dans le salon. */
+  function playerColor(playerId) {
+    const i = players.value.findIndex((p) => p.id === playerId);
+    return colorAt(i < 0 ? 0 : i);
+  }
+
+  function dismissGameOver() {
+    gameOver.value = null;
   }
 
   function nextRound() {
@@ -734,13 +772,8 @@ export const useGameStore = defineStore('game', () => {
     return null;
   });
 
-  // Joueurs à qui appartenait le morceau : connus dès sa propre réponse, ou pour tous à la fin de la manche.
-  const revealedPlayerIds = computed(() =>
-    answerResult.value?.correctPlayerIds
-      || (answerResult.value?.correctPlayerId ? [answerResult.value.correctPlayerId] : null)
-      || roundState.value?.correctPlayerIds
-      || null
-  );
+  // Joueurs à qui appartenait le morceau : révélés à tous en même temps, à la fin de la manche.
+  const revealedPlayerIds = computed(() => roundState.value?.correctPlayerIds || null);
 
   const canHostProceed = computed(() => {
     if (!isHost.value) return false;
@@ -776,6 +809,14 @@ export const useGameStore = defineStore('game', () => {
     revealedPlayerIds,
     myPlayerId,
     loadingRound,
+    roundDeadline,
+    roundDurationMs,
+    myPick,
+    roundStartScores,
+    fastestAnswer,
+    roundInfo,
+    playerColor,
+    dismissGameOver,
     MAX_NAME_LENGTH,
     setName,
     requireName,
