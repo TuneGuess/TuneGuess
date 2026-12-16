@@ -52,19 +52,28 @@ export class YouTubeProvider implements MusicProvider {
 
     const parts = clean.split(/[-–]/);
     if (parts.length >= 2) {
-      return {
-        artists: parts[0].trim(),
-        name: parts.slice(1).join('-').trim()
-      };
+      const artistPart = parts[0].trim();
+      const titlePart = parts.slice(1).join('-').trim();
+      if (artistPart && titlePart) {
+        return {
+          artists: artistPart,
+          name: titlePart
+        };
+      }
     }
-    
+
+    const cleanChannel = channel
+      .replace(/\s*[-–]\s*Topic$/i, '')
+      .replace(/VEVO$/i, '')
+      .trim();
+
     return {
-      artists: channel.replace(/VEVO$/i, '').trim(),
+      artists: cleanChannel || 'Artiste Inconnu',
       name: clean
     };
   }
 
-  private async getLikesPlaylistId(token: string): Promise<string> {
+  private async getUserChannelInfo(token: string): Promise<{ channelId?: string; likesPlaylistId?: string }> {
     const response = await axios.get('https://www.googleapis.com/youtube/v3/channels', {
       params: {
         part: 'contentDetails',
@@ -73,11 +82,11 @@ export class YouTubeProvider implements MusicProvider {
       headers: { 'Authorization': `Bearer ${token}` }
     });
 
-    const likesId = response.data.items?.[0]?.contentDetails?.relatedPlaylists?.likes;
-    if (!likesId) {
-      throw new Error("Impossible de trouver la playlist des vidéos J'aime");
-    }
-    return likesId;
+    const channel = response.data.items?.[0];
+    return {
+      channelId: channel?.id,
+      likesPlaylistId: channel?.contentDetails?.relatedPlaylists?.likes,
+    };
   }
 
   private async getAllLibraryTracks(token: string): Promise<GenericTrack[]> {
@@ -94,11 +103,17 @@ export class YouTubeProvider implements MusicProvider {
 
       const playlists = playlistsResponse.data.items || [];
       const playlistIds = playlists.map((p: any) => p.id);
+      let userChannelId: string | undefined = playlists[0]?.snippet?.channelId;
 
       // Ajouter la playlist des vidéos J'aime (likes) au début pour privilégier la nouveauté/récence
       try {
-        const likesId = await this.getLikesPlaylistId(token);
-        playlistIds.unshift(likesId);
+        const { channelId, likesPlaylistId } = await this.getUserChannelInfo(token);
+        if (channelId) {
+          userChannelId = channelId;
+        }
+        if (likesPlaylistId && !playlistIds.includes(likesPlaylistId)) {
+          playlistIds.unshift(likesPlaylistId);
+        }
       } catch (err) {
         // Ignorer si pas de likes playlist
       }
@@ -143,7 +158,7 @@ export class YouTubeProvider implements MusicProvider {
       }
 
       // 4. Filtrer les vidéos pour n'avoir que la catégorie Musique (ID 10)
-      const musicVideoIds = new Set<string>();
+      const musicVideos = new Map<string, any>();
       const chunkSize = 50;
       const chunks: string[][] = [];
       for (let i = 0; i < uniqueVideoIds.length; i += chunkSize) {
@@ -168,7 +183,7 @@ export class YouTubeProvider implements MusicProvider {
         const items = res.data?.items || [];
         for (const item of items) {
           if (item.snippet?.categoryId === '10') {
-            musicVideoIds.add(item.id);
+            musicVideos.set(item.id, item);
           }
         }
       }
@@ -176,14 +191,25 @@ export class YouTubeProvider implements MusicProvider {
       // 5. Construire les objets GenericTrack
       const tracks: GenericTrack[] = [];
       for (const videoId of uniqueVideoIds) {
-        if (!musicVideoIds.has(videoId)) {
+        const video = musicVideos.get(videoId);
+        if (!video) {
           continue;
         }
-        const item = videoMap.get(videoId);
-        const snippet = item.snippet || {};
-        const rawTitle = snippet.title || '';
-        const channelTitle = snippet.channelTitle || '';
-        const imageUrl = snippet.thumbnails?.high?.url || snippet.thumbnails?.default?.url || '';
+        const videoSnippet = video.snippet || {};
+        const playlistSnippet = videoMap.get(videoId)?.snippet || {};
+        const rawTitle = videoSnippet.title || playlistSnippet.title || '';
+        const uploaderChannelId = videoSnippet.channelId || playlistSnippet.videoOwnerChannelId;
+        const isOwnUpload = Boolean(userChannelId && uploaderChannelId && uploaderChannelId === userChannelId);
+        // Ne jamais utiliser playlistSnippet.channelTitle : c'est le nom du propriétaire de la playlist (compte connecté).
+        const channelTitle = isOwnUpload
+          ? ''
+          : (videoSnippet.channelTitle || playlistSnippet.videoOwnerChannelTitle || '');
+        const imageUrl =
+          videoSnippet.thumbnails?.high?.url ||
+          videoSnippet.thumbnails?.default?.url ||
+          playlistSnippet.thumbnails?.high?.url ||
+          playlistSnippet.thumbnails?.default?.url ||
+          '';
 
         const { name, artists } = this.cleanYouTubeTitle(rawTitle, channelTitle);
 
