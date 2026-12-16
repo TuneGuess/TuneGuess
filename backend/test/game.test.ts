@@ -35,8 +35,8 @@ after(() => {
 });
 const connect = () => Client.connect(url);
 
-const tracks = (prefix: string) =>
-  Array.from({ length: 3 }, (_, i) => ({ id: `${prefix}${i}`, provider: 'spotify', name: `Titre ${i}`, artists: 'Artiste', previewUrl: 'http://169.254.169.254/' }));
+const tracks = (prefix: string, count = 3) =>
+  Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i}`, provider: 'spotify', name: `Titre ${i}`, artists: 'Artiste', previewUrl: 'http://169.254.169.254/' }));
 
 async function roomWithTwoPlayers() {
   const host = await connect();
@@ -206,4 +206,56 @@ test('platformConnected : suivi temps réel via update_players et conservation a
   assert.equal(room.players.find((p) => p.id === host.id)?.platformConnected, true);
   assert.equal(room.players.find((p) => p.id === guest.id)?.platformConnected, true);
   assert.equal(room.players.find((p) => p.id === third.id)?.platformConnected, false);
+});
+
+test('selectionCounts remis à zéro entre deux parties : un nouveau joueur n\'est pas choisi en boucle', async () => {
+  const { host, guest, code, room } = await roomWithTwoPlayers();
+  await host.next('update_players');
+  await host.next('update_players');
+  await guest.next('update_players');
+
+  host.emit('store_tracks', { tracks: tracks('g1a', 6) });
+  await host.next('update_players');
+  await guest.next('update_players');
+  guest.emit('store_tracks', { tracks: tracks('g1b', 6) });
+  await host.next('update_players');
+  await guest.next('update_players');
+
+  host.emit('update_settings', { maxRounds: 4 });
+  host.emit('start_game');
+  for (let i = 0; i < 4; i++) {
+    await host.next('new_question');
+    room.roundEndsAtMs = Date.now() - 1;
+    host.emit('next_round');
+  }
+  await host.next('game_over');
+
+  assert.equal(room.selectionCounts[host.id], 2);
+  assert.equal(room.selectionCounts[guest.id], 2);
+
+  const latecomer = await connect();
+  latecomer.emit('join_room', { roomCode: code, playerName: 'Nouveau' });
+  await latecomer.next('room_joined');
+  await latecomer.next('update_players');
+
+  latecomer.emit('store_tracks', { tracks: tracks('g2c', 6) });
+  await latecomer.next('update_players');
+
+  host.emit('update_settings', { maxRounds: 3 });
+  host.emit('start_game');
+  const pickedPlayers: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    await host.next('new_question');
+    pickedPlayers.push(room.currentQuestion!.playerId);
+    room.roundEndsAtMs = Date.now() - 1;
+    host.emit('next_round');
+  }
+  await host.next('game_over');
+
+  assert.deepEqual([...pickedPlayers].sort(), [host.id, guest.id, latecomer.id].sort());
+  assert.deepEqual(room.selectionCounts, {
+    [host.id]: 1,
+    [guest.id]: 1,
+    [latecomer.id]: 1,
+  });
 });

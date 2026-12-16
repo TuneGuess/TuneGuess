@@ -829,9 +829,7 @@ io.on('connection', (socket: Socket) => {
     if (room.status === 'playing' || room.advancing) return;
 
     room.status = 'playing';
-    room.resetForRound();
-    room.currentRound = 0;
-    room.playedTrackIds = new Set<string>();
+    room.resetForGame();
     room.clearInactivityTimer();
     broadcastActiveRooms();
 

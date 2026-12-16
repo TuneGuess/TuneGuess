@@ -240,6 +240,13 @@ export class Room {
     }
   }
 
+  public resetForGame(): void {
+    this.resetForRound();
+    this.currentRound = 0;
+    this.playedTrackIds = new Set<string>();
+    this.selectionCounts = {};
+  }
+
   public getRoundState(nowMs: number) {
     const totalPlayers = this.players.length;
     const answeredCount = this.answeredPlayers.size;
