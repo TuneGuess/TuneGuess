@@ -1,9 +1,13 @@
+import { randomUUID } from 'crypto';
 import { MusicProvider, GenericTrack } from './MusicProvider';
 import { normalizeServerUrl, outbound } from './outbound';
 
 export class JellyfinProvider implements MusicProvider {
-  private clientHeaders(token?: string) {
-    const auth = `MediaBrowser Client="TuneGuess", Device="Web", DeviceId="tuneguess-web-device-id", Version="1.0.0"${token ? `, Token="${token}"` : ""}`;
+  // Jellyfin révoque l'ancien jeton d'un utilisateur qui se reconnecte avec le même DeviceId :
+  // chaque connexion QuickConnect a donc le sien, pour ne pas déconnecter ses autres navigateurs.
+  private clientHeaders(token?: string, deviceId = 'tuneguess-web') {
+    const safeToken = token?.replace(/["\r\n]/g, '');
+    const auth = `MediaBrowser Client="TuneGuess", Device="Web", DeviceId="${deviceId}", Version="1.0.0"${safeToken ? `, Token="${safeToken}"` : ""}`;
     return {
       "Authorization": auth,
       "Content-Type": "application/json"
@@ -35,7 +39,7 @@ export class JellyfinProvider implements MusicProvider {
     });
     if (response.data?.Authenticated) {
       const authUrl = `${cleanUrl}/Users/AuthenticateWithQuickConnect`;
-      const authResponse = await outbound.post(authUrl, { Secret: secret }, { headers: this.clientHeaders() });
+      const authResponse = await outbound.post(authUrl, { Secret: secret }, { headers: this.clientHeaders(undefined, `tuneguess-${randomUUID()}`) });
       return {
         token: authResponse.data.AccessToken,
         userId: authResponse.data.User.Id,

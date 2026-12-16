@@ -4,6 +4,8 @@ import { AddressInfo } from 'net';
 import axios from 'axios';
 import { io, roomManager, server } from '../src/server';
 import { Room } from '../src/Room';
+import { Player } from '../src/Player';
+import { cleanTitle, primaryArtist, trackKey } from '../src/utils';
 import { Client, closeAll } from './socketClient';
 
 const PREVIEW = 'https://cdnt-preview.dzcdn.net/test.mp3';
@@ -36,7 +38,7 @@ after(() => {
 const connect = () => Client.connect(url);
 
 const tracks = (prefix: string, count = 3) =>
-  Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i}`, provider: 'spotify', name: `Titre ${i}`, artists: 'Artiste', previewUrl: 'http://169.254.169.254/' }));
+  Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i}`, provider: 'spotify', name: `Titre ${prefix}${i}`, artists: 'Artiste', previewUrl: 'http://169.254.169.254/' }));
 
 async function roomWithTwoPlayers() {
   const host = await connect();
@@ -81,13 +83,14 @@ test('id Deezer (Last.fm) : extrait par api.deezer.com/track/{id}, pochette du c
 test('points calculés par le serveur, réponse tardive refusée', () => {
   const room = new Room('room-test', 'Test', 'p1');
   room.players.push({ id: 'p1', name: 'A', score: 0, isHost: true } as any);
-  room.currentQuestion = { track: { id: 't', provider: 'spotify', name: 'n', artists: 'a' }, playerId: 'p2', mediaKey: null };
+  room.currentQuestion = { track: { id: 't', provider: 'spotify', name: 'n', artists: 'a' }, playerId: 'p2', ownerIds: ['p2'], mediaKey: null };
   room.roundStartedAtMs = 1000;
   room.roundEndsAtMs = 11000;
   assert.throws(() => room.submitAnswer('p1', 'p2', 11000), /Manche terminée/);
-  assert.deepEqual(room.submitAnswer('p1', 'p2', 1300), { correct: true, correctPlayerId: 'p2' });
-  assert.equal(room.players[0].score, 700);
-  assert.throws(() => room.submitAnswer('p1', 'p2', 1400), /invalide/, 'une seule réponse par manche');
+  // 3 s sur 10 : 1000 - 900 × 0,3 = 730 (le barème suit la durée de la manche, pas les millisecondes).
+  assert.deepEqual(room.submitAnswer('p1', 'p2', 4000), { correct: true, correctPlayerId: 'p2', correctPlayerIds: ['p2'] });
+  assert.equal(room.players[0].score, 730);
+  assert.throws(() => room.submitAnswer('p1', 'p2', 4100), /invalide/, 'une seule réponse par manche');
 });
 
 test('réponse : points envoyés par le client ignorés ; double next_round = une seule manche', async () => {
@@ -258,4 +261,36 @@ test('selectionCounts remis à zéro entre deux parties : un nouveau joueur n\'e
     [guest.id]: 1,
     [latecomer.id]: 1,
   });
+});
+
+test('même morceau chez deux joueurs : désigner l\'un ou l\'autre est juste, et il ne revient pas', async () => {
+  const room = new Room('room-own', 'Test', 'a');
+  for (const id of ['a', 'b', 'c']) room.players.push(new Player(id, id));
+  room.storeTracks('a', [{ id: 'sp1', provider: 'spotify', name: 'Hey Jude - Remastered 2015', artists: 'The Beatles' }]);
+  room.storeTracks('b', [{ id: 'lastfm-9', provider: 'lastfm', name: 'Hey Jude', artists: 'The Beatles' }]);
+  room.storeTracks('c', [{ id: 'yt1', provider: 'youtube', name: 'Autre chose', artists: 'Quelqu\'un' }]);
+  room.selectionCounts = { a: 0, b: 5, c: 5 }; // force le choix du morceau de « a »
+
+  const result = await room.selectNextQuestion();
+  room.currentQuestion = result!.selected;
+  assert.deepEqual([...room.currentQuestion.ownerIds].sort(), ['a', 'b']);
+  room.roundStartedAtMs = Date.now();
+  room.roundEndsAtMs = Date.now() + 10_000;
+  assert.equal(room.submitAnswer('c', 'b', Date.now()).correct, true, 'b a aussi ce morceau');
+  assert.equal(room.submitAnswer('a', 'c', Date.now()).correct, false);
+
+  room.selectionCounts = { a: 5, b: 0, c: 5 };
+  const next = await room.selectNextQuestion();
+  assert.notEqual(next!.selected.playerId, 'b', 'Hey Jude déjà joué : b n\'a plus de morceau inédit');
+});
+
+test('nettoyage des titres pour Deezer : ni vide, ni tronqué au premier tiret', () => {
+  assert.equal(cleanTitle("(I Can't Get No) Satisfaction"), 'Satisfaction');
+  assert.equal(cleanTitle('Hi-Fi'), 'Hi-Fi');
+  assert.equal(cleanTitle('Song - Radio Edit'), 'Song');
+  assert.equal(cleanTitle('(Intro)'), '(Intro)');
+  assert.equal(primaryArtist('Jay-Z'), 'Jay-Z');
+  assert.equal(primaryArtist('Daft Punk feat. Pharrell'), 'Daft Punk');
+  assert.equal(primaryArtist('A, B & C'), 'A');
+  assert.equal(trackKey('Hey Jude - Remastered', 'The Beatles'), trackKey('Hey Jude', 'The Beatles'));
 });

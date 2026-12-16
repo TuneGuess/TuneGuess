@@ -1,6 +1,6 @@
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { Player } from './Player';
-import { findDeezerTrack, getDeezerTrackById, MAX_ROOM_PLAYERS, safeImageUrl } from './utils';
+import { findDeezerTrack, getDeezerTrackById, MAX_ROOM_PLAYERS, safeImageUrl, trackKey } from './utils';
 import { GenericTrack } from './MusicProvider';
 import { normalizeServerUrl } from './outbound';
 
@@ -14,6 +14,9 @@ export type StoredTrack = Pick<GenericTrack, 'id' | 'provider' | 'name' | 'artis
 export interface JellyfinSource { serverUrl: string; token: string }
 
 export const MAX_STORED_TRACKS = 200;
+/** Points d'une bonne réponse : de MAX_POINTS (réponse immédiate) à MIN_POINTS (dernière seconde). */
+export const MAX_POINTS = 1000;
+export const MIN_POINTS = 100;
 const PROVIDERS: GenericTrack['provider'][] = ['lastfm', 'listenbrainz', 'spotify', 'deezer', 'apple-music', 'jellyfin', 'youtube'];
 const MAX_TEXT = 300;
 
@@ -58,7 +61,12 @@ export class Room {
   public jellyfinSources: Record<string, JellyfinSource> = {};
   public selectionCounts: Record<string, number> = {};
   // mediaKey : identifiant opaque de l'extrait Jellyfin de la manche, seul moyen d'atteindre le proxy.
-  public currentQuestion: { track: StoredTrack; playerId: string; mediaKey: string | null } | null = null;
+  // ownerIds : tous les joueurs qui ont ce morceau (playerId compris) ; désigner l'un d'eux est juste.
+  public currentQuestion: { track: StoredTrack; playerId: string; ownerIds: string[]; mediaKey: string | null } | null = null;
+  /** Question telle qu'envoyée aux joueurs, renvoyée à qui se reconnecte en cours de manche. */
+  public currentQuestionData: unknown = null;
+  /** Réponse de chaque joueur pour la manche en cours (pour la lui renvoyer s'il se reconnecte). */
+  public answers = new Map<string, { correct: boolean; correctPlayerId: string; correctPlayerIds: string[] }>();
   public answeredPlayers = new Set<string>();
   public roundStartedAtMs: number | null = null;
   public roundEndsAtMs: number | null = null;
@@ -69,6 +77,11 @@ export class Room {
   public roundTimeout: NodeJS.Timeout | null = null;
   public advancing = false;
   public inactivityTimeout: NodeJS.Timeout | null = null;
+  /** Jeton secret de chaque joueur (jamais diffusé) : seul moyen de reprendre sa place après une coupure. */
+  public sessionTokens: Record<string, string> = {};
+  /** Socket qui porte chaque joueur ; change à chaque reconnexion. */
+  public socketIds: Record<string, string> = {};
+  public disconnectTimers: Record<string, NodeJS.Timeout> = {};
 
   constructor(
     public readonly id: string,
@@ -91,14 +104,39 @@ export class Room {
     };
   }
 
-  public addPlayer(player: Player): void {
+  /** Ajoute le joueur et renvoie son jeton de session. */
+  public addPlayer(player: Player, socketId: string = player.id): string {
     if (this.players.length >= MAX_ROOM_PLAYERS) {
       throw new Error('Le salon est complet.');
     }
-    if (this.players.some((p) => p.id === player.id)) {
+    if (this.players.some((p) => p.id === player.id) || Object.values(this.socketIds).includes(socketId)) {
       throw new Error('Vous êtes déjà dans ce salon.');
     }
     this.players.push(player);
+    this.socketIds[player.id] = socketId;
+    const token = randomBytes(24).toString('hex');
+    this.sessionTokens[player.id] = token;
+    return token;
+  }
+
+  /** Joueur dont le jeton correspond, ou null. */
+  public findPlayerBySession(token: unknown): Player | null {
+    if (typeof token !== 'string' || !token) return null;
+    const entry = Object.entries(this.sessionTokens).find(([, t]) => t === token);
+    return entry ? this.players.find((p) => p.id === entry[0]) || null : null;
+  }
+
+  public publicPlayers() {
+    return this.players.map((p) => p.toPublic());
+  }
+
+  public clearDisconnectTimer(playerId: string): void {
+    clearTimeout(this.disconnectTimers[playerId]);
+    delete this.disconnectTimers[playerId];
+  }
+
+  public clearAllDisconnectTimers(): void {
+    for (const id of Object.keys(this.disconnectTimers)) this.clearDisconnectTimer(id);
   }
 
   public removePlayer(playerId: string): void {
@@ -106,6 +144,9 @@ export class Room {
     delete this.playerTracks[playerId];
     delete this.jellyfinSources[playerId];
     delete this.selectionCounts[playerId];
+    delete this.sessionTokens[playerId];
+    delete this.socketIds[playerId];
+    this.clearDisconnectTimer(playerId);
 
     if (this.creatorId === playerId) {
       this.assignHostIfNeeded();
@@ -136,9 +177,8 @@ export class Room {
   public async selectNextQuestion() {
     const playerToTracks: Record<string, StoredTrack[]> = {};
     for (const [playerId, tracks] of Object.entries(this.playerTracks)) {
-      const unplayed = (tracks || []).filter((track) => {
-        return track && (!track.id || !this.playedTrackIds.has(track.id));
-      });
+      // Clé indépendante du service : un titre déjà joué ne revient pas via un autre joueur.
+      const unplayed = (tracks || []).filter((track) => track && !this.playedTrackIds.has(trackKey(track.name, track.artists)));
       if (unplayed.length > 0) {
         playerToTracks[playerId] = unplayed;
       }
@@ -166,10 +206,13 @@ export class Room {
     const tracksForPlayer = playerToTracks[chosenPlayerId];
     const track = tracksForPlayer[Math.floor(Math.random() * tracksForPlayer.length)];
     const fromJellyfin = track.provider === 'jellyfin' && !!this.jellyfinSources[chosenPlayerId];
-    const selected = { track, playerId: chosenPlayerId, mediaKey: fromJellyfin ? randomUUID() : null };
+    const key = trackKey(track.name, track.artists);
+    const ownerIds = Object.entries(this.playerTracks)
+      .filter(([pid, list]) => pid === chosenPlayerId || (list || []).some((t) => trackKey(t.name, t.artists) === key))
+      .map(([pid]) => pid);
+    const selected = { track, playerId: chosenPlayerId, ownerIds, mediaKey: fromJellyfin ? randomUUID() : null };
     this.selectionCounts[chosenPlayerId] = (this.selectionCounts[chosenPlayerId] || 0) + 1;
-    const trackId = track.id;
-    if (trackId) this.playedTrackIds.add(trackId);
+    this.playedTrackIds.add(key);
     const name = track.name;
     const artists = track.artists;
     const deezer = (track.deezerId && (await getDeezerTrackById(track.deezerId))) || (await findDeezerTrack(name, artists));
@@ -200,8 +243,8 @@ export class Room {
     };
   }
 
-  /** Points calculés ici, au barème qu'appliquait le front : 1000 - ms écoulées, 100 au minimum. */
-  public submitAnswer(playerId: string, answerPlayerId: string, nowMs: number): { correct: boolean; correctPlayerId: string } {
+  /** Points dégressifs sur toute la durée de la manche : MAX_POINTS au départ, MIN_POINTS à la fin. */
+  public submitAnswer(playerId: string, answerPlayerId: string, nowMs: number): { correct: boolean; correctPlayerId: string; correctPlayerIds: string[] } {
     if (!this.currentQuestion || this.answeredPlayers.has(playerId)) {
       throw new Error("Action invalide.");
     }
@@ -210,17 +253,22 @@ export class Room {
     }
 
     this.answeredPlayers.add(playerId);
-    const isCorrect = answerPlayerId === this.currentQuestion.playerId;
+    const isCorrect = this.currentQuestion.ownerIds.includes(answerPlayerId);
     const player = this.players.find((p) => p.id === playerId);
 
     if (isCorrect && player) {
-      player.score += Math.max(1000 - (nowMs - this.roundStartedAtMs), 100);
+      const duration = this.roundEndsAtMs - this.roundStartedAtMs;
+      const progress = Math.min(Math.max((nowMs - this.roundStartedAtMs) / duration, 0), 1);
+      player.score += Math.round(MAX_POINTS - (MAX_POINTS - MIN_POINTS) * progress);
     }
 
-    return {
+    const result = {
       correct: isCorrect,
       correctPlayerId: this.currentQuestion.playerId,
+      correctPlayerIds: this.currentQuestion.ownerIds,
     };
+    this.answers.set(playerId, result);
+    return result;
   }
 
   public clearInactivityTimer(): void {
@@ -232,6 +280,7 @@ export class Room {
 
   public resetForRound(): void {
     this.answeredPlayers = new Set<string>();
+    this.answers = new Map();
     this.roundStartedAtMs = null;
     this.roundEndsAtMs = null;
     if (this.roundTimeout) {
@@ -248,10 +297,13 @@ export class Room {
   }
 
   public getRoundState(nowMs: number) {
-    const totalPlayers = this.players.length;
-    const answeredCount = this.answeredPlayers.size;
+    // Un joueur en cours de reconnexion ne bloque pas la manche.
+    const active = this.players.filter((p) => p.connected);
+    const totalPlayers = active.length;
+    const answeredCount = active.filter((p) => this.answeredPlayers.has(p.id)).length;
     const timeExpired = this.roundEndsAtMs !== null ? nowMs >= this.roundEndsAtMs : false;
     const allAnswered = totalPlayers > 0 ? answeredCount >= totalPlayers : false;
+    const canProceed = timeExpired || allAnswered;
 
     return {
       endsAtMs: this.roundEndsAtMs,
@@ -259,7 +311,9 @@ export class Room {
       answeredCount,
       timeExpired,
       allAnswered,
-      canProceed: timeExpired || allAnswered,
+      canProceed,
+      // Manche finie : la réponse est révélée à tous, y compris à ceux qui n'ont pas répondu.
+      correctPlayerIds: canProceed && this.currentQuestion ? this.currentQuestion.ownerIds : null,
     };
   }
 }

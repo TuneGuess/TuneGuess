@@ -51,41 +51,84 @@ export function safeImageUrl(raw: unknown): string | undefined {
   }
 }
 
+// Les recherches de début de manche bloquent le lancement : délai court, et résultats mis en cache.
+const DEEZER_TIMEOUT_MS = 4_000;
+const DEEZER_CACHE_MAX = 2_000;
+type DeezerHit = { preview: string; image: string };
+const deezerCache = new Map<string, DeezerHit | null>();
+
+function cacheDeezer(key: string, value: DeezerHit | null): DeezerHit | null {
+  if (deezerCache.size >= DEEZER_CACHE_MAX) deezerCache.delete(deezerCache.keys().next().value as string);
+  deezerCache.set(key, value);
+  return value;
+}
+
 /** Extrait d'un morceau Deezer connu ; l'id est numérique (validé à la réception), l'hôte est fixe. */
-export const getDeezerTrackById = async (deezerId: string): Promise<{ preview: string; image: string } | null> => {
+export const getDeezerTrackById = async (deezerId: string): Promise<DeezerHit | null> => {
+  const key = `id:${deezerId}`;
+  if (deezerCache.has(key)) return deezerCache.get(key)!;
   try {
-    const { data } = await axios.get(`https://api.deezer.com/track/${encodeURIComponent(deezerId)}`);
-    if (data?.preview) return { preview: data.preview, image: data.album?.cover_medium || '' };
+    const { data } = await axios.get(`https://api.deezer.com/track/${encodeURIComponent(deezerId)}`, { timeout: DEEZER_TIMEOUT_MS });
+    return cacheDeezer(key, data?.preview ? { preview: data.preview, image: data.album?.cover_medium || '' } : null);
   } catch (error: any) {
     console.error(`Erreur Deezer pour le morceau ${deezerId}:`, error.message);
   }
-  return null;
+  return null; // erreur réseau : pas mise en cache, on retentera
 };
 
 // Minuscules, sans accents ni ponctuation : « Beyoncé » et « beyonce » se valent.
-const normalize = (text: string) => text.normalize('NFD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+export const normalize = (text: string) => text.normalize('NFD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
-export const findDeezerTrack = async (trackName: string, artistName: string): Promise<{ preview: string; image: string } | null> => {
+/** Titre sans mentions annexes : « (Remastered) », « [Live] », « - Radio Edit ». Jamais vide. */
+export function cleanTitle(title: string): string {
+  const cleaned = title
+    .replace(/\s*[([][^)\]]*[)\]]\s*/g, ' ') // parenthèses et crochets, où qu'ils soient
+    .split(/\s[-–—]\s/)[0] // suffixe « - Remastered 2011 » (tiret entouré d'espaces : « Hi-Fi » reste entier)
+    .trim();
+  return cleaned || title.trim();
+}
+
+/** Premier artiste (« A, B », « A & B », « A feat. B ») ; les tirets du nom sont gardés (« Jay-Z »). */
+export function primaryArtist(artists: string): string {
+  const first = artists.split(/\s*(?:,|&|\/|;|\bfeat\.?|\bft\.?|\bfeaturing\b)\s*/i)[0].trim();
+  return first || artists.trim();
+}
+
+/** Clé d'un morceau indépendante du service : le même titre chez deux joueurs a la même clé. */
+export function trackKey(name: string, artists: string): string {
+  return `${normalize(primaryArtist(artists))}|${normalize(cleanTitle(name))}`;
+}
+
+function sameArtist(found: string, wanted: string): boolean {
+  if (!found || !wanted) return false;
+  if (found === wanted) return true;
+  // Inclusion seulement pour un nom assez long : « jay » ne doit pas valider « jayz ».
+  const [shorter, longer] = found.length < wanted.length ? [found, wanted] : [wanted, found];
+  return shorter.length >= 4 && longer.includes(shorter);
+}
+
+export const findDeezerTrack = async (trackName: string, artistName: string): Promise<DeezerHit | null> => {
+  const title = cleanTitle(trackName);
+  const artist = primaryArtist(artistName);
+  const key = `q:${trackKey(title, artist)}`;
+  if (deezerCache.has(key)) return deezerCache.get(key)!;
   try {
-    const cleanTrack = trackName.split(/[([-]/)[0].trim();
-    // Premier artiste seulement (« A, B » ou « A & B ») : celui qu'indexe Deezer.
-    const cleanArtist = artistName.split(/[([\-,&]/)[0].trim();
-    const wanted = normalize(cleanArtist);
-
+    const wanted = normalize(artist);
     const response = await axios.get('https://api.deezer.com/search', {
-      params: { q: `${cleanArtist} ${cleanTrack}`, limit: 10 },
+      params: { q: `${artist} ${title}`, limit: 10 },
+      timeout: DEEZER_TIMEOUT_MS,
     });
 
     // Le premier résultat peut être un autre artiste (reprise, homonyme) : on vérifie l'artiste.
-    const item = (response.data?.data || []).find((d: any) => {
-      const found = normalize(d?.artist?.name || '');
-      return d?.preview && found && wanted && (found.includes(wanted) || wanted.includes(found));
-    });
-    if (item) {
-      return { preview: item.preview, image: item.album?.cover_medium || '' };
-    }
+    const item = (response.data?.data || []).find((d: any) => d?.preview && sameArtist(normalize(d?.artist?.name || ''), wanted));
+    return cacheDeezer(key, item ? { preview: item.preview, image: item.album?.cover_medium || '' } : null);
   } catch (error: any) {
     console.error(`Erreur recherche Deezer pour "${artistName} - ${trackName}":`, error.message);
   }
   return null;
 };
+
+/** Vide le cache Deezer (tests). */
+export function clearDeezerCache(): void {
+  deezerCache.clear();
+}

@@ -6,6 +6,24 @@ import { API_BASE } from '@/config';
 
 let listenersBound = false;
 let oauthHandled = false;
+// Fournisseur dont cet onglet attend le retour OAuth : les autres onglets ignorent le jeton.
+let pendingOAuth = null;
+
+// Place dans le salon (id du salon + jeton secret), par onglet : survit à un rechargement ou une coupure.
+const SESSION_KEY = 'tuneguess_session';
+function readSession() {
+  try {
+    return JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+  } catch {
+    return null;
+  }
+}
+function saveSession(data) {
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify(data));
+}
+function clearSession() {
+  sessionStorage.removeItem(SESSION_KEY);
+}
 
 export const useGameStore = defineStore('game', () => {
   const name = ref(localStorage.getItem('player_name') || '');
@@ -16,6 +34,8 @@ export const useGameStore = defineStore('game', () => {
   const roomCode = ref('');
   const roomName = ref('');
   const isHost = ref(false);
+  const myPlayerId = ref(null);
+  const loadingRound = ref(false);
   const settings = ref({ maxRounds: 10, roundDuration: 30 });
 
   const joinCodeInput = ref('');
@@ -149,10 +169,8 @@ export const useGameStore = defineStore('game', () => {
   async function loadYouTubeTracks(youtubeToken) {
     roomError.value = '';
     try {
-      const recentTracks = await fetchTracks(`${API_BASE}/api/tracks/recent?provider=youtube`, youtubeToken);
-      const topTracks = await fetchTracks(`${API_BASE}/api/tracks/top?provider=youtube`, youtubeToken);
-
-      const allTracks = [...recentTracks, ...topTracks];
+      // « top » et « recent » lisent la même bibliothèque côté YouTube : un seul appel suffit.
+      const allTracks = await fetchTracks(`${API_BASE}/api/tracks/top?provider=youtube`, youtubeToken);
       const seenIds = new Set();
       const uniqueTracks = [];
       for (const track of allTracks) {
@@ -283,26 +301,54 @@ export const useGameStore = defineStore('game', () => {
     if (listenersBound) return;
     listenersBound = true;
 
+    // Le jeton n'est traité qu'une fois, et seulement par l'onglet qui a ouvert la connexion.
+    async function receiveOAuthToken(provider, token) {
+      if (!token || provider !== pendingOAuth) return;
+      pendingOAuth = null;
+      if (provider === 'spotify') await loadSpotifyTracks(token);
+      else if (provider === 'youtube') await loadYouTubeTracks(token);
+    }
+
     window.addEventListener('message', async (event) => {
       if (event.origin !== window.location.origin) return;
-      if (event.data?.type === 'spotify_token') {
-        await loadSpotifyTracks(event.data.token);
-      } else if (event.data?.type === 'youtube_token') {
-        await loadYouTubeTracks(event.data.token);
-      }
+      const match = /^(spotify|youtube)_token$/.exec(event.data?.type || '');
+      if (match) await receiveOAuthToken(match[1], event.data.token);
     });
 
     window.addEventListener('storage', async (event) => {
       if (event.key === 'oauth_token_received' && event.newValue) {
         const [provider, token] = event.newValue.split('|');
-        if (provider === 'spotify') {
-          await loadSpotifyTracks(token);
-        } else if (provider === 'youtube') {
-          await loadYouTubeTracks(token);
-        }
-        localStorage.removeItem('oauth_token_received');
+        await receiveOAuthToken(provider, token);
       }
     });
+
+    // Reprise de place après une coupure ou un rechargement de la page.
+    function tryRejoin() {
+      const session = readSession();
+      if (session?.roomId && session?.sessionToken) socket.emit('rejoin_room', session);
+    }
+    socket.on('connect', tryRejoin);
+    if (socket.connected) tryRejoin();
+
+    socket.on('rejoin_failed', ({ message } = {}) => {
+      clearSession();
+      if (roomId.value) {
+        resetRoomState();
+        roomError.value = message || 'Votre place dans le salon a expiré.';
+        router.push({ name: 'lobby' });
+      }
+    });
+
+    // Exclusion par l'admin, salon supprimé ou fermé pour inactivité : retour au lobby avec le motif.
+    const backToLobby = (fallback) => ({ message } = {}) => {
+      clearSession();
+      resetRoomState();
+      roomError.value = message || fallback;
+      router.push({ name: 'lobby' });
+      refreshActiveRooms();
+    };
+    socket.on('kicked', backToLobby('Vous avez été exclu du salon.'));
+    socket.on('room_closed', backToLobby('Le salon a été fermé.'));
 
     socket.on('active_rooms', (rooms) => {
       activeRooms.value = rooms;
@@ -310,12 +356,15 @@ export const useGameStore = defineStore('game', () => {
 
     socket.on('update_players', (serverPlayers) => {
       players.value = serverPlayers;
-      const me = serverPlayers.find((p) => p.id === socket.id);
+      const me = serverPlayers.find((p) => p.id === myPlayerId.value);
       if (me) isHost.value = !!me.isHost;
     });
 
     socket.on('room_joined', (data) => {
-      resetLinkedProviders();
+      // Reprise après coupure : le serveur a gardé les morceaux, les comptes restent liés.
+      if (!data.rejoined) resetLinkedProviders();
+      myPlayerId.value = data.playerId;
+      saveSession({ roomId: data.roomId, sessionToken: data.sessionToken });
       gameOver.value = null;
       roomId.value = data.roomId;
       roomCode.value = data.code;
@@ -338,9 +387,15 @@ export const useGameStore = defineStore('game', () => {
 
     socket.on('room_error', ({ message }) => {
       roomError.value = message || 'Erreur salon.';
+      loadingRound.value = false;
+    });
+
+    socket.on('round_loading', () => {
+      loadingRound.value = true;
     });
 
     socket.on('new_question', (data) => {
+      loadingRound.value = false;
       currentTrack.value = data.track;
       gamePlayers.value = data.players;
       answerResult.value = null;
@@ -359,31 +414,29 @@ export const useGameStore = defineStore('game', () => {
     });
 
     socket.on('no_tracks', () => {
-      alert('Impossible de lancer : aucune musique enregistrée. Connectez Spotify avec des titres récents.');
+      loadingRound.value = false;
+      alert('Impossible de lancer : aucun morceau enregistré. Chaque joueur doit connecter un service de musique (Spotify, YouTube, Jellyfin, Last.fm ou ListenBrainz).');
     });
 
     socket.on('game_over', (data) => {
+      loadingRound.value = false;
       gameOver.value = data.players;
       roundState.value = null;
       router.push({ name: 'waiting', params: { code: roomCode.value } });
     });
 
     socket.on('left_room', () => {
-      resetLinkedProviders();
-      gameOver.value = null;
-      roomId.value = null;
-      roomCode.value = '';
-      roomName.value = '';
-      players.value = [];
-      isHost.value = false;
-      roundState.value = null;
-      localStorage.removeItem('active_room_code');
+      clearSession();
+      resetRoomState();
       router.push({ name: 'lobby' });
       refreshActiveRooms();
     });
 
     refreshActiveRooms();
-    setInterval(refreshActiveRooms, 8000);
+    // La liste ne sert qu'au lobby : inutile de la redemander pendant une partie.
+    setInterval(() => {
+      if (!roomId.value) refreshActiveRooms();
+    }, 8000);
   }
 
   function initFromRoute(router) {
@@ -412,18 +465,20 @@ export const useGameStore = defineStore('game', () => {
     oauthHandled = true;
     history.replaceState(null, '', window.location.pathname + window.location.search);
 
-    // 1. Fallback pour la fenêtre parente si l'opener est perdu : l'événement storage suffit,
-    //    le jeton est retiré aussitôt et ne reste jamais stocké.
-    localStorage.setItem('oauth_token_received', `${provider}|${token}`);
-    localStorage.removeItem('oauth_token_received');
-
-    // 2. Notification via postMessage si l'opener existe
+    // Un seul canal, pour que la fenêtre principale ne charge pas les morceaux deux fois :
+    // postMessage vers l'opener, sinon (opener perdu) l'événement storage, le jeton étant retiré aussitôt.
+    let delivered = false;
     if (window.opener) {
       try {
         window.opener.postMessage({ type: `${provider}_token`, token: token }, window.location.origin);
+        delivered = true;
       } catch (err) {
         console.error("Échec postMessage:", err);
       }
+    }
+    if (!delivered) {
+      localStorage.setItem('oauth_token_received', `${provider}|${token}`);
+      localStorage.removeItem('oauth_token_received');
     }
 
     // 3. Fermeture de la fenêtre (puisque c'est forcément un flux OAuth de popup)
@@ -476,6 +531,7 @@ export const useGameStore = defineStore('game', () => {
     if (roomCode.value) {
       localStorage.setItem('active_room_code', roomCode.value);
     }
+    pendingOAuth = 'spotify';
     const width = 600, height = 800;
     const left = (window.screen.width - width) / 2;
     const top = (window.screen.height - height) / 2;
@@ -493,6 +549,7 @@ export const useGameStore = defineStore('game', () => {
     if (roomCode.value) {
       localStorage.setItem('active_room_code', roomCode.value);
     }
+    pendingOAuth = 'youtube';
     const width = 600, height = 800;
     const left = (window.screen.width - width) / 2;
     const top = (window.screen.height - height) / 2;
@@ -642,6 +699,22 @@ export const useGameStore = defineStore('game', () => {
     jellyfinConnecting.value = false;
   }
 
+  function resetRoomState() {
+    resetLinkedProviders();
+    gameOver.value = null;
+    roomId.value = null;
+    roomCode.value = '';
+    roomName.value = '';
+    players.value = [];
+    isHost.value = false;
+    myPlayerId.value = null;
+    roundState.value = null;
+    currentTrack.value = null;
+    answerResult.value = null;
+    loadingRound.value = false;
+    localStorage.removeItem('active_room_code');
+  }
+
   function resetLinkedProviders() {
     spotifyLinked.value = false;
     youtubeLinked.value = false;
@@ -660,6 +733,14 @@ export const useGameStore = defineStore('game', () => {
     if (listenbrainzLinked.value) return 'listenbrainz';
     return null;
   });
+
+  // Joueurs à qui appartenait le morceau : connus dès sa propre réponse, ou pour tous à la fin de la manche.
+  const revealedPlayerIds = computed(() =>
+    answerResult.value?.correctPlayerIds
+      || (answerResult.value?.correctPlayerId ? [answerResult.value.correctPlayerId] : null)
+      || roundState.value?.correctPlayerIds
+      || null
+  );
 
   const canHostProceed = computed(() => {
     if (!isHost.value) return false;
@@ -692,6 +773,9 @@ export const useGameStore = defineStore('game', () => {
     canLaunch,
     sortedPlayers,
     canHostProceed,
+    revealedPlayerIds,
+    myPlayerId,
+    loadingRound,
     MAX_NAME_LENGTH,
     setName,
     requireName,

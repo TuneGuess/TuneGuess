@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { randomBytes } from 'crypto';
 import { GenericTrack, MusicProvider } from './MusicProvider';
+import { cleanTitle, primaryArtist } from './utils';
 
 const LISTENBRAINZ_API_BASE = 'https://api.listenbrainz.org/1';
 const USER_AGENT = 'TuneGuess/1.0 (https://github.com/TuneGuess/TuneGuess)';
@@ -147,8 +148,8 @@ export class ListenBrainzProvider implements MusicProvider {
       let deezerTrack = await this.searchDeezer(track.artist, track.name);
 
       if (!deezerTrack?.preview) {
-        const cleanTrack = track.name.split(/[([-]/)[0].trim();
-        const cleanArtist = track.artist.split(/[([\-,&]/)[0].trim();
+        const cleanTrack = cleanTitle(track.name);
+        const cleanArtist = primaryArtist(track.artist);
         if (cleanTrack && cleanArtist && (cleanTrack !== track.name || cleanArtist !== track.artist)) {
           deezerTrack = await this.searchDeezer(cleanArtist, cleanTrack);
         }

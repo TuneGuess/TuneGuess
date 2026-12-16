@@ -43,7 +43,7 @@ function handleKeydown(e) {
   }
 
   if (e.key === 'Enter') {
-    if (game.isHost && game.canHostProceed) {
+    if (game.isHost && game.canHostProceed && !game.loadingRound) {
       e.preventDefault();
       game.nextRound();
     }
@@ -145,7 +145,8 @@ function seek(e) {
 }
 
 function correctPlayerName() {
-  return game.gamePlayers.find((p) => p.id === game.answerResult?.correctPlayerId)?.name;
+  const ids = game.revealedPlayerIds || [];
+  return game.gamePlayers.filter((p) => ids.includes(p.id)).map((p) => p.name).join(' ou ');
 }
 </script>
 
@@ -175,7 +176,7 @@ function correctPlayerName() {
               :visible="{ opacity: 1, scale: 1, transition: { delay: 100 + i * 70, type: 'spring' } }"
               type="button"
               class="relative p-4 border-2 rounded-xl font-bold text-center h-20 flex items-center justify-center transition-all cursor-pointer text-[var(--color-beige)] select-none"
-              :class="game.answerResult?.correctPlayerId === player.id
+              :class="game.revealedPlayerIds?.includes(player.id)
               ? 'border-green-500 bg-green-500/10 text-green-400'
               : 'border-[#333] hover:border-[var(--color-blue-main)] bg-black/20'"
               @click="game.submitGuess(player.id)"
@@ -292,11 +293,11 @@ function correctPlayerName() {
               v-if="game.isHost"
               type="button"
               class="mt-4 w-full bg-[var(--color-blue-main)] text-white border-2 border-[var(--color-blue-main)] py-3.5 rounded-full font-black text-sm uppercase tracking-wider hover:brightness-110 transition-all disabled:opacity-40 cursor-pointer"
-              :disabled="!game.canHostProceed"
+              :disabled="!game.canHostProceed || game.loadingRound"
               :title="!game.canHostProceed ? 'Attendez que tout le monde réponde' : ''"
               @click="game.nextRound()"
           >
-            Prochaine question →
+            {{ game.loadingRound ? 'Chargement du morceau…' : 'Prochaine question →' }}
           </button>
         </div>
       </div>
@@ -315,6 +316,7 @@ function correctPlayerName() {
             <p class="font-bold text-sm text-[var(--color-beige)] truncate max-w-[70%]">
               {{ p.name }}
               <span v-if="p.isHost" class="ml-1 text-xs" title="Hôte">👑</span>
+              <span v-if="p.connected === false" class="ml-1 text-xs text-[#8A8585] font-semibold">(reconnexion…)</span>
             </p>
             <p class="text-base font-black text-[var(--color-blue-main)] font-mono shrink-0">
               {{ p.score }} pts
@@ -337,6 +339,16 @@ function correctPlayerName() {
         >
           {{ game.answerResult.correct ? '🎉 Bonne réponse !' : '✗ Mauvaise réponse' }}
         </p>
+        <p class="mt-2 text-sm text-[#8A8585]">
+          C'était <strong class="text-[var(--color-beige)]">{{ correctPlayerName() }}</strong>
+        </p>
+      </div>
+      <div
+          v-else-if="game.revealedPlayerIds"
+          key="reveal"
+          class="mt-4 p-5 border-2 border-[#333] rounded-2xl bg-black/20 text-center max-w-md w-full mx-auto"
+      >
+        <p class="text-xl font-black uppercase tracking-wider text-[#8A8585]">⏱ Temps écoulé</p>
         <p class="mt-2 text-sm text-[#8A8585]">
           C'était <strong class="text-[var(--color-beige)]">{{ correctPlayerName() }}</strong>
         </p>

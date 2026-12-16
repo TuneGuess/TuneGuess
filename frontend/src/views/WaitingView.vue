@@ -496,12 +496,12 @@ onMounted(() => {
       <div class="flex flex-col items-center w-full">
         <button
             type="button"
-            :disabled="!game.canLaunch"
+            :disabled="!game.canLaunch || game.loadingRound"
             class="btn-primary px-12 py-4 rounded-full font-black text-xl cursor-pointer w-full sm:w-auto disabled:opacity-40"
             :title="!game.canLaunch ? 'Il faut au moins 2 joueurs' : ''"
             @click="game.startGame()"
         >
-          ▶ Lancer la party
+          {{ game.loadingRound ? 'Chargement du morceau…' : '▶ Lancer la party' }}
         </button>
 
         <p v-if="!game.canLaunch && game.isHost" class="text-xs text-[#8A8585] font-semibold mt-3">

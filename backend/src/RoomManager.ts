@@ -51,6 +51,7 @@ export class RoomManager {
     // Minuteries arrêtées : sinon elles gardent le salon en mémoire et se déclenchent après coup.
     room.resetForRound();
     room.clearInactivityTimer();
+    room.clearAllDisconnectTimers();
     delete this.rooms[roomId];
     return true;
   }

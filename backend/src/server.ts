@@ -89,21 +89,18 @@ app.get('/sitemap.xml', (req: Request, res: Response) => {
   <!-- Page d'accueil -->
   <url>
     <loc>${FRONTEND_URL}/</loc>
-    <lastmod>2026-06-05</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <!-- Mentions légales / Confidentialité -->
   <url>
     <loc>${FRONTEND_URL}/legal</loc>
-    <lastmod>2026-06-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
   </url>
   <!-- Crédits -->
   <url>
     <loc>${FRONTEND_URL}/credits</loc>
-    <lastmod>2026-06-05</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.3</priority>
   </url>
@@ -524,27 +521,12 @@ app.post('/admin/rooms/:roomId/players/:playerId/kick', (req: Request, res: Resp
     return;
   }
 
-  room.removePlayer(playerId);
-  const socketToKick = io.sockets.sockets.get(playerId);
+  const socketToKick = socketOf(room, playerId);
   if (socketToKick) {
-    socketToKick.leave(room.id);
-    socketToKick.data.roomId = null;
-    socketToKick.emit('kicked');
+    detachSocket(socketToKick, room.id);
+    socketToKick.emit('kicked', { message: "Vous avez été exclu du salon par l'administrateur." });
   }
-
-  if (room.players.length === 0) {
-    roomManager.deleteRoom(room.id);
-  } else {
-    emitRoomPlayers(room);
-    if (room.status === 'waiting') {
-      io.to(room.id).emit('room_settings', room.settings);
-    }
-    if (room.status === 'playing') {
-      emitRoundState(room);
-    }
-  }
-
-  broadcastActiveRooms();
+  removePlayerFromRoom(room, playerId);
   res.json({ success: true });
 });
 
@@ -556,18 +538,7 @@ app.delete('/admin/rooms/:roomId', (req: Request, res: Response) => {
     return;
   }
 
-  room.resetForRound();
-  room.players.forEach((player) => {
-    const socket = io.sockets.sockets.get(player.id);
-    if (socket) {
-      socket.leave(room.id);
-      socket.data.roomId = null;
-      socket.emit('room_closed');
-    }
-  });
-
-  roomManager.deleteRoom(room.id);
-  broadcastActiveRooms();
+  closeRoom(room, "Le salon a été fermé par l'administrateur.");
   res.json({ success: true });
 });
 
@@ -579,26 +550,92 @@ function getSocketRoom(socket: Socket) {
   return roomManager.getRoomById(socket.data.roomId);
 }
 
-// Un socket n'occupe qu'un salon : il quitte l'ancien avant d'en créer ou d'en rejoindre un autre.
-function leaveCurrentRoom(socket: Socket) {
-  const roomId = socket.data.roomId;
-  if (!roomId) return;
-  socket.data.roomId = null;
-  socket.leave(roomId);
+/** Socket qui porte actuellement le joueur (il change à chaque reconnexion). */
+function socketOf(room: Room, playerId: string): Socket | undefined {
+  const socketId = room.socketIds[playerId];
+  return socketId ? io.sockets.sockets.get(socketId) : undefined;
+}
 
-  const room = roomManager.getRoomById(roomId);
-  if (!room) return;
-  room.removePlayer(socket.id);
-  if (!roomManager.deleteRoomIfEmpty(roomId)) {
+/** Détache un socket de son salon, sans toucher au joueur. */
+function detachSocket(socket: Socket, roomId: string) {
+  socket.leave(roomId);
+  if (socket.data.roomId === roomId) {
+    socket.data.roomId = null;
+    socket.data.playerId = null;
+  }
+}
+
+/** Retire définitivement un joueur ; supprime le salon s'il est vide, sinon prévient les autres. */
+function removePlayerFromRoom(room: Room, playerId: string) {
+  room.removePlayer(playerId);
+  if (!roomManager.deleteRoomIfEmpty(room.id)) {
     emitRoomPlayers(room);
-    if (room.status === 'waiting') io.to(roomId).emit('room_settings', room.settings);
+    if (room.status === 'waiting') io.to(room.id).emit('room_settings', room.settings);
     if (room.status === 'playing') emitRoundState(room);
   }
   broadcastActiveRooms();
 }
 
+/** Ferme le salon et renvoie chaque joueur encore connecté au lobby avec un message. */
+function closeRoom(room: Room, message: string) {
+  for (const player of room.players) {
+    const socket = socketOf(room, player.id);
+    if (!socket) continue;
+    detachSocket(socket, room.id);
+    socket.emit('room_closed', { message });
+  }
+  roomManager.deleteRoom(room.id);
+  broadcastActiveRooms();
+}
+
+// Un socket n'occupe qu'un salon : il quitte l'ancien avant d'en créer ou d'en rejoindre un autre.
+function leaveCurrentRoom(socket: Socket) {
+  const roomId = socket.data.roomId;
+  const playerId = socket.data.playerId;
+  if (!roomId) return;
+  detachSocket(socket, roomId);
+  const room = roomManager.getRoomById(roomId);
+  if (room && playerId) removePlayerFromRoom(room, playerId);
+}
+
+// Délai pendant lequel un joueur déconnecté (réseau, veille, F5) garde sa place et son score.
+const RECONNECT_GRACE_MS = Number(process.env.RECONNECT_GRACE_MS) || 60_000;
+
+function handleDisconnect(socket: Socket) {
+  const roomId = socket.data.roomId;
+  const playerId = socket.data.playerId;
+  if (!roomId || !playerId) return;
+  const room = roomManager.getRoomById(roomId);
+  const player = room?.players.find((p) => p.id === playerId);
+  if (!room || !player || room.socketIds[playerId] !== socket.id) return;
+
+  player.connected = false;
+  room.clearDisconnectTimer(playerId);
+  room.disconnectTimers[playerId] = setTimeout(() => {
+    delete room.disconnectTimers[playerId];
+    if (roomManager.getRoomById(room.id) === room && !player.connected) removePlayerFromRoom(room, playerId);
+  }, RECONNECT_GRACE_MS);
+  room.disconnectTimers[playerId].unref();
+  emitRoomPlayers(room);
+  if (room.status === 'playing') emitRoundState(room);
+}
+
+function joinPayload(room: Room, playerId: string, rejoined = false) {
+  return {
+    roomId: room.id,
+    code: room.code,
+    name: room.name,
+    settings: room.settings,
+    isHost: room.players.find((p) => p.id === playerId)?.isHost ?? false,
+    playerId,
+    // Secret propre à ce joueur : permet de reprendre sa place après une coupure.
+    sessionToken: room.sessionTokens[playerId],
+    rejoined,
+  };
+}
+
 // Événements qui créent un salon, stockent des données ou appellent Deezer.
-const COSTLY_EVENTS = new Set(['create_room', 'join_room', 'store_tracks', 'start_game', 'next_round']);
+const COSTLY_EVENTS = new Set(['create_room', 'join_room', 'rejoin_room', 'store_tracks', 'start_game', 'next_round']);
 const allowSocketEvent = rateLimiter(30, 60_000);
 // Par IP : un client qui ouvre des dizaines de sockets ne multiplie pas ses salons.
 // 20 connexions laissent un salon complet (10 joueurs) derrière une même box, onglets en plus.
@@ -607,7 +644,7 @@ const connectionsPerIp = new Map<string, number>();
 const allowCreateRoom = rateLimiter(10, 60_000);
 
 function emitRoomPlayers(room: Room) {
-  io.to(room.id).emit('update_players', room.players);
+  io.to(room.id).emit('update_players', room.publicPlayers());
 }
 
 function emitRoundState(room: Room) {
@@ -628,14 +665,16 @@ function startRoundTimer(room: Room) {
   room.roundTimeout = setTimeout(() => {
     emitRoundState(room);
   }, durationMs);
+  room.roundTimeout.unref();
 }
 
 function endGame(room: Room) {
   io.to(room.id).emit('game_over', {
-    players: [...room.players].sort((a, b) => b.score - a.score),
+    players: room.publicPlayers().sort((a, b) => b.score - a.score),
   });
   room.status = 'waiting';
   room.currentQuestion = null;
+  room.currentQuestionData = null;
   room.resetForRound();
   startInactivityTimer(room);
   broadcastActiveRooms();
@@ -645,6 +684,8 @@ function endGame(room: Room) {
 // lanceraient sinon deux manches et compteraient deux tours.
 async function selectNextQuestionLocked(room: Room) {
   room.advancing = true;
+  // La recherche de l'extrait peut prendre quelques secondes : les joueurs voient que ça charge.
+  io.to(room.id).emit('round_loading');
   try {
     return await room.selectNextQuestion();
   } finally {
@@ -654,6 +695,7 @@ async function selectNextQuestionLocked(room: Room) {
 
 function startQuestion(room: Room, result: NonNullable<Awaited<ReturnType<Room['selectNextQuestion']>>>) {
   room.currentQuestion = result.selected;
+  room.currentQuestionData = result.questionData;
   startRoundTimer(room);
   io.to(room.id).emit('new_question', result.questionData);
   emitRoundState(room);
@@ -670,18 +712,10 @@ function startInactivityTimer(room: Room) {
 
   room.inactivityTimeout = setTimeout(() => {
     console.log(`Room ${room.code} fermée pour inactivité (statut: ${room.status})`);
-    room.clearInactivityTimer();
-    room.players.forEach((player) => {
-      const socket = io.sockets.sockets.get(player.id);
-      if (socket) {
-        socket.leave(room.id);
-        socket.data.roomId = null;
-        socket.emit('room_closed');
-      }
-    });
-    roomManager.deleteRoom(room.id);
-    broadcastActiveRooms();
+    room.inactivityTimeout = null;
+    closeRoom(room, 'Le salon a été fermé pour inactivité.');
   }, delayMs);
+  room.inactivityTimeout.unref(); // le serveur HTTP garde le processus en vie, pas les minuteries de salon
 }
 
 io.use((socket, next) => {
@@ -709,6 +743,9 @@ io.on('connection', (socket: Socket) => {
       socket.emit('room_error', { message: 'Trop de requêtes, réessayez dans une minute.' });
       return;
     }
+    // Toute action d'un joueur repousse la fermeture pour inactivité (sauf le rafraîchissement automatique du lobby).
+    const room = event === 'list_active_rooms' ? null : getSocketRoom(socket);
+    if (room) startInactivityTimer(room);
     next();
   });
 
@@ -738,16 +775,11 @@ io.on('connection', (socket: Socket) => {
     }
     leaveCurrentRoom(socket);
     socket.data.roomId = room.id;
+    socket.data.playerId = socket.id;
     socket.join(room.id);
     startInactivityTimer(room);
 
-    socket.emit('room_joined', {
-      roomId: room.id,
-      code: room.code,
-      name: room.name,
-      settings: room.settings,
-      isHost: true,
-    });
+    socket.emit('room_joined', joinPayload(room, socket.id));
     emitRoomPlayers(room);
     broadcastActiveRooms();
   });
@@ -771,19 +803,14 @@ io.on('connection', (socket: Socket) => {
 
     try {
       const newPlayer = new Player(socket.id, safePlayerName, 0, false);
-      room.addPlayer(newPlayer); // refuse aussi le salon où l'on est déjà
+      room.addPlayer(newPlayer, socket.id); // refuse aussi le salon où l'on est déjà
       leaveCurrentRoom(socket);
 
       socket.data.roomId = room.id;
+      socket.data.playerId = newPlayer.id;
       socket.join(room.id);
 
-      socket.emit('room_joined', {
-        roomId: room.id,
-        code: room.code,
-        name: room.name,
-        settings: room.settings,
-        isHost: false,
-      });
+      socket.emit('room_joined', joinPayload(room, newPlayer.id));
       io.to(room.id).emit('room_settings', room.settings);
       emitRoomPlayers(room);
       startInactivityTimer(room);
@@ -793,9 +820,43 @@ io.on('connection', (socket: Socket) => {
     }
   });
 
+  // Reprise de place après une coupure (réseau, veille, rechargement de la page).
+  socket.on('rejoin_room', (payload: { roomId?: unknown; sessionToken?: unknown }) => {
+    const room = typeof payload?.roomId === 'string' ? roomManager.getRoomById(payload.roomId) : null;
+    const player = room?.findPlayerBySession(payload?.sessionToken);
+    if (!room || !player) {
+      socket.emit('rejoin_failed', { message: "Votre place dans le salon n'existe plus." });
+      return;
+    }
+    if (socket.data.roomId !== room.id) leaveCurrentRoom(socket);
+
+    // La même session ouverte ailleurs (onglet dupliqué) : l'ancien socket perd la place.
+    const previous = socketOf(room, player.id);
+    if (previous && previous.id !== socket.id) {
+      detachSocket(previous, room.id);
+      previous.emit('room_closed', { message: 'Vous avez rejoint ce salon depuis un autre onglet.' });
+    }
+
+    room.clearDisconnectTimer(player.id);
+    player.connected = true;
+    room.socketIds[player.id] = socket.id;
+    socket.data.roomId = room.id;
+    socket.data.playerId = player.id;
+    socket.join(room.id);
+
+    socket.emit('room_joined', joinPayload(room, player.id, true));
+    emitRoomPlayers(room);
+    if (room.status === 'playing' && room.currentQuestionData) {
+      socket.emit('new_question', room.currentQuestionData);
+      const answer = room.answers.get(player.id);
+      if (answer) socket.emit('answer_result', answer);
+      emitRoundState(room);
+    }
+  });
+
   socket.on('update_settings', (settings: any) => {
     const room = getSocketRoom(socket);
-    if (!room || room.creatorId !== socket.id) return;
+    if (!room || room.creatorId !== socket.data.playerId) return;
 
     if (settings && typeof settings === 'object') {
       if (typeof settings.maxRounds === 'number') {
@@ -817,24 +878,25 @@ io.on('connection', (socket: Socket) => {
       socket.emit('room_error', { message: 'Liste de morceaux invalide.' });
       return;
     }
-    room.storeTracks(socket.id, parsed.tracks, parsed.jellyfin);
+    room.storeTracks(socket.data.playerId, parsed.tracks, parsed.jellyfin);
     emitRoomPlayers(room);
   });
 
   socket.on('start_game', async () => {
     const room = getSocketRoom(socket);
     if (!room) return;
-    if (room.creatorId !== socket.id) return;
+    if (room.creatorId !== socket.data.playerId) return;
     if (room.players.length < 2) return;
     if (room.status === 'playing' || room.advancing) return;
 
     room.status = 'playing';
     room.resetForGame();
-    room.clearInactivityTimer();
+    startInactivityTimer(room); // délai « en partie »
     broadcastActiveRooms();
 
     const result = await selectNextQuestionLocked(room);
-    if (room.status !== 'playing') return;
+    // Salon fermé ou partie arrêtée pendant la recherche Deezer.
+    if (roomManager.getRoomById(room.id) !== room || room.status !== 'playing') return;
     if (!result) {
       room.status = 'waiting';
       startInactivityTimer(room);
@@ -848,7 +910,7 @@ io.on('connection', (socket: Socket) => {
   socket.on('next_round', async () => {
     const room = getSocketRoom(socket);
     if (!room || room.status !== 'playing' || room.advancing) return;
-    if (room.creatorId !== socket.id) return;
+    if (room.creatorId !== socket.data.playerId) return;
 
     const roundState = room.getRoundState(Date.now());
     if (!roundState.canProceed) {
@@ -863,7 +925,7 @@ io.on('connection', (socket: Socket) => {
 
     room.resetForRound();
     const result = await selectNextQuestionLocked(room);
-    if (room.status !== 'playing') return;
+    if (roomManager.getRoomById(room.id) !== room || room.status !== 'playing') return;
     // Plus aucun morceau inédit : la partie se termine au lieu de rester bloquée.
     if (!result) {
       endGame(room);
@@ -872,24 +934,24 @@ io.on('connection', (socket: Socket) => {
     startQuestion(room, result);
   });
 
-  socket.on('answer', ({ playerId }: { playerId: unknown }) => {
+  socket.on('answer', (payload: { playerId?: unknown }) => {
     const room = getSocketRoom(socket);
-    if (!room || !room.currentQuestion || room.answeredPlayers.has(socket.id)) return;
+    const me = socket.data.playerId;
+    const answerPlayerId = payload?.playerId;
+    if (!room || !me || !room.currentQuestion || room.answeredPlayers.has(me) || typeof answerPlayerId !== 'string') return;
 
     try {
-      const res = room.submitAnswer(socket.id, playerId as string, Date.now());
+      const res = room.submitAnswer(me, answerPlayerId, Date.now());
       socket.emit('answer_result', res);
       emitRoomPlayers(room);
-      emitRoundState(room);
 
-      const state = room.getRoundState(Date.now());
-      if (state.allAnswered && room.roundTimeout) {
+      if (room.getRoundState(Date.now()).allAnswered && room.roundTimeout) {
         clearTimeout(room.roundTimeout);
         room.roundTimeout = null;
-        emitRoundState(room);
       }
-    } catch (err) {
-      // Ignorer
+      emitRoundState(room);
+    } catch {
+      // Réponse hors délai ou en double : ignorée.
     }
   });
 
@@ -899,7 +961,7 @@ io.on('connection', (socket: Socket) => {
     socket.emit('left_room');
   });
 
-  socket.on('disconnect', () => leaveCurrentRoom(socket));
+  socket.on('disconnect', () => handleDisconnect(socket));
 });
 
 // Les tests importent le module et écoutent eux-mêmes sur un port libre.

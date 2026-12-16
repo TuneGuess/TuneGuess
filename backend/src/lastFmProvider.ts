@@ -83,7 +83,8 @@ export class LastFmProvider implements MusicProvider {
 
     try {
       // Recherche du morceau exact sur l'API publique de Deezer
-      const query = `artist:"${artistName}" track:"${trackName}"`;
+      // Guillemets retirés : ils fermeraient le champ de la requête avancée Deezer.
+      const query = `artist:"${artistName.replace(/"/g, '')}" track:"${trackName.replace(/"/g, '')}"`;
       const deezerSearch = await axios.get('https://api.deezer.com/search', {
         params: { q: query, limit: 1 }
       });
