@@ -1,4 +1,5 @@
-FROM node:22-alpine AS build
+# Build Vite sur l'hôte ($BUILDPLATFORM) : le bundle statique est indépendant de l'architecture (évite QEMU arm64 sur esbuild/lightningcss)
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 
 WORKDIR /app
 

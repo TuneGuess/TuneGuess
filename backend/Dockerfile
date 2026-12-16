@@ -1,4 +1,5 @@
-FROM node:22-alpine AS builder
+# Compilation TypeScript sur l'hôte ($BUILDPLATFORM) : évite d'émuler esbuild (via tsx) sous QEMU arm64
+FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
 
 WORKDIR /app
 
